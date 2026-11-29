@@ -773,10 +773,14 @@ local function func(key, env)
     if key:ctrl() then return 2 end
     -- 回车原样上屏用户打的字母。全拼在引擎里的输入已经换成了双拼码（git 会变成 yi+t），
     -- 直接交给 Rime 的 express_editor 会提交 yit；用户要的是 git。
-    if code == RETURN and ctx:get_option("quanpin") and not ctx:get_option("ascii_mode") then
+    -- 别家双拼（小鹤、微软、搜狗）也一样换成了自然码：小鹤 will 在引擎里是 widl（nova-macos#9）。
+    -- 没有候选时空格也走这里，不然 Rime 把引擎里的输入当原文上屏。
+    if (code == RETURN or code == SPACE) and not ctx:get_option("zrm") and not ctx:get_option("ascii_mode") then
         local seg = ctx.composition:back()
         local raw = ctx:get_property("nova_qp_raw") or ""
-        if seg and seg.selected_index == 0 and not list_open(ctx) and raw ~= "" and raw ~= ctx.input then
+        local empty = seg and seg.menu:prepare(1) == 0
+        if seg and seg.selected_index == 0 and not list_open(ctx) and raw ~= "" and raw ~= ctx.input
+            and (code == RETURN or empty) then
             env.engine:commit_text(raw)
             ctx:clear()
             return 1

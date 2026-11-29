@@ -292,10 +292,11 @@ final class SquirrelInputController: IMKInputController {
     return String(cString: buffer)
   }
 
-  // 全拼正在输入（不是英文模式）。
+  // 全拼或别家双拼正在输入（不是英文模式）。这几种输入在 Rime 里都换成了自然码，
+  // 上屏要用 nova_qp_raw（小鹤 will 在引擎里是 widl，nova-macos#9）。
   private var isQuanpinComposing: Bool {
     guard session != 0, let input = rimeAPI.get_input(session), input.pointee != 0 else { return false }
-    return rimeAPI.get_option(session, "quanpin") && !rimeAPI.get_option(session, "ascii_mode")
+    return !rimeAPI.get_option(session, "zrm") && !rimeAPI.get_option(session, "ascii_mode")
   }
 
   // 连击输入开着时 Shift 也参与组合键，不在这里接管。
