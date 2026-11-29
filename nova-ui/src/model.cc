@@ -277,6 +277,13 @@ NovaUIContentHandle* nova_ui_assemble(const NovaUIAssembleInput* in) {
     h->preedit = "";
   } else {
     h->preedit = h->letters.empty() ? str(in->preedit) : "";
+    // 没有候选时 preedit 就是引擎里的输入。全拼、别家双拼的输入是换算后的自然码（小鹤 will 是 widl，
+    // nova-macos#9），这时显示用户打的字母 nova_qp_raw。
+    if (h->letters.empty() && in->num_candidates == 0 && in->prop_qp_raw && in->prop_qp_raw[0] != 0) {
+      std::string shown;
+      for (char c : h->preedit) if (c != ' ') shown += c;
+      if (shown == input) h->preedit = in->prop_qp_raw;
+    }
   }
 
   NovaUITree* parsed_tree = nova_ui_tree_parse(tree.c_str());

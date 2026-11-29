@@ -223,6 +223,25 @@ static void TestAssemble() {
     CHECK(nova_ui_letter_position(b.v, 3) == 3);
   }
   {
+    NovaUIAssembleInput x = in;  // 别家双拼没有候选：preedit 是换算后的码，显示打的字母（nova-macos#9）
+    x.input = "widl";
+    x.prop_tree = "";
+    x.num_candidates = 0;
+    x.count = 0;
+    x.preedit = "widl";
+    x.prop_qp_raw = "will";
+    x.prop_qp_map = "0,2,2,4,4";
+    Assembled a(x);
+    CHECK_STR(a.v->preedit, "will");
+    x.prop_qp_raw = "";  // 自然码：没有 nova_qp_raw，照旧
+    Assembled b(x);
+    CHECK_STR(b.v->preedit, "widl");
+    x.prop_qp_raw = "will";  // preedit 不是输入本身时（比如已经选了前半段）不动
+    x.preedit = "我widl";
+    Assembled c(x);
+    CHECK_STR(c.v->preedit, "我widl");
+  }
+  {
     NovaUIAssembleInput x = in;  // 输入框里已经内嵌 preedit：面板里不重复
     x.page_no = 1;
     x.inline_preedit = 1;
