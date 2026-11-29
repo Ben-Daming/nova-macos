@@ -335,8 +335,9 @@ local function bigram(a, b)
     return math.log(0.7 * c / T.uni[a] + 0.3 * math.exp(T.lu[b]))
 end
 
--- 一串小写字母切成单元。prev 是它前面的音节（没有时为 ""），after_abbr 是它前面的单元是不是简拼。
-local function segment(text, prev, after_abbr, fuzzy, partial)
+-- 一串小写字母切成单元。prev 是它前面的音节（没有时为 ""），after_abbr 是它前面的单元是不是简拼，
+-- at_start 是它是不是整个输入的开头。
+local function segment(text, prev, after_abbr, fuzzy, partial, at_start)
     local n = #text
     local best = {}
     for i = 0, n do best[i] = {} end
@@ -456,21 +457,24 @@ local function segment(text, prev, after_abbr, fuzzy, partial)
         i, last = entry[2], entry[3]
     end
     -- 末尾单独一个声母、前面是简拼：也当简拼。前面是完整音节时仍留着不动，见文件头。
+    -- 整个输入只有这一个声母时也当简拼（n 出「你、那」）：前面没有词，不会搅动什么。
     local tail, before = out[#out], out[#out - 1]
-    if tail and tail.kind == "p" and INITIAL_KEY[tail.raw] and (before and before.kind == "j" or not before and after_abbr) then
+    if tail and tail.kind == "p" and INITIAL_KEY[tail.raw]
+        and (before and before.kind == "j" or not before and (after_abbr or at_start)) then
         tail.code, tail.kind = INITIAL_KEY[tail.raw] .. WILDCARD, "j"
     end
     return out
 end
 
--- 一段原始字母（可能夹着大写和 '）切成单元。prev、after_abbr 同上。
-local function tokenize(raw, prev, after_abbr, layout, fuzzy, partial)
+-- 一段原始字母（可能夹着大写和 '）切成单元。prev、after_abbr、at_start 同上。
+local function tokenize(raw, prev, after_abbr, layout, fuzzy, partial, at_start)
     local sp = layout and layout ~= "quanpin"
     local out, pos = {}, 1
     while pos <= #raw do
         local run = raw:match(sp and "^[%l;]+" or "^%l+", pos)
         if run then
-            local units = sp and sp_segment(run, layout) or segment(run, prev, after_abbr, fuzzy, partial)
+            local units = sp and sp_segment(run, layout)
+                or segment(run, prev, after_abbr, fuzzy, partial, at_start and pos == 1)
             for _, unit in ipairs(units) do out[#out + 1] = unit end
             pos = pos + #run
         else
@@ -752,7 +756,7 @@ local function edit(env, ctx, at, removed, text, at_end)
     end
     local new = {}
     for i = 1, lo - 1 do new[#new + 1] = units[i] end
-    for _, unit in ipairs(tokenize(window, prev, after_abbr, env.layout, env.fuzzy, ctx:get_option("quanpin_partial"))) do new[#new + 1] = unit end
+    for _, unit in ipairs(tokenize(window, prev, after_abbr, env.layout, env.fuzzy, ctx:get_option("quanpin_partial"), lo == 1)) do new[#new + 1] = unit end
     for i = hi + 1, #units do new[#new + 1] = units[i] end
     local cursor
     if not at_end then

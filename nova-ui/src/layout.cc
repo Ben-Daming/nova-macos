@@ -99,9 +99,14 @@ class Layout {
   Layout(const NovaUIContent& content, const Style& style, NovaUIMeasureFn measure, void* user, double max_width,
          bool upward)
       : s_(style), measure_(measure), user_(user), upward_(upward), bottom_(style.edge) {
-    card_ = content.block_count == 0;
+    // 只打了一个字母：没有词块也没有候选，只画字母行，和有词块时的字母行一样（不画卡片）。
+    const bool letters_only = content.block_count == 0 && content.candidate_count == 0 && content.letters &&
+                              *content.letters && !(content.preedit && *content.preedit);
+    card_ = content.block_count == 0 && !letters_only;
     AddPreedit(content);
-    if (content.block_count == 0) {
+    if (letters_only) {
+      AddLetters(content);
+    } else if (content.block_count == 0) {
       AddCandidates(content, max_width);
     } else {
       // 字母行贴着输入的文字：面板在下方时放最上面，在上方时放最下面。

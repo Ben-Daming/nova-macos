@@ -264,12 +264,17 @@ NovaUIContentHandle* nova_ui_assemble(const NovaUIAssembleInput* in) {
   }
 
   // 空行表示还没有词块（只打了一个字母），这时什么都不显示。
-  // 不内嵌时应用里只有占位，这时面板要把这个字母显示出来，否则删到最后一个字母时看不到它。
+  // 不内嵌时应用里只有占位，这时面板要把这个字母显示出来，否则删到最后一个字母时看不到它；
+  // 用和有词块时同一个字母行显示（见 layout.cc），不用输入文字那一行，两种状态看起来才一致。
   const bool no_candidates = tree == "\n";
   if (in->inline_preedit) {
     h->preedit = "";
+    if (no_candidates) {
+      h->letters.clear();
+      h->letter_map.clear();
+    }
   } else if (no_candidates) {
-    h->preedit = h->letters;
+    h->preedit = "";
   } else {
     h->preedit = h->letters.empty() ? str(in->preedit) : "";
   }

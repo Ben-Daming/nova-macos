@@ -176,17 +176,18 @@ static void TestAssemble() {
     CHECK(a.v->block_count == 0);
   }
   {
-    NovaUIAssembleInput x = in;  // 只有一个字母：树是空行，没有词块，面板把这个字母当输入文字显示
+    NovaUIAssembleInput x = in;  // 只有一个字母：树是空行，没有词块，面板用字母行显示这个字母
     std::string one = "\n";
     x.prop_tree = one.c_str();
     x.input = "w";
     Assembled a(x);
     CHECK(a.v->block_count == 0 && a.v->candidate_count == 0);
     CHECK_STR(a.v->letters, "w");
-    CHECK_STR(a.v->preedit, "w");
+    CHECK_STR(a.v->preedit, "");
     x.inline_preedit = 1;  // 输入框里已经显示了这个字母：面板不再显示
     Assembled b(x);
     CHECK_STR(b.v->preedit, "");
+    CHECK_STR(b.v->letters, "");
   }
   {
     NovaUIAssembleInput x = in;  // 光标：属性有效时夹在 [0, 长度]，解析不了就在末尾
@@ -292,6 +293,16 @@ static void TestLayoutStatusAndEmpty() {
     CHECK(L.v->card && L.v->run_count == 0 && L.v->box_count == 0 && L.v->hit_count == 0);
     CHECK_NEAR(L.v->width, 10);
     CHECK_NEAR(L.v->height, 20);
+  }
+  {
+    NovaUIContent e = {};  // 只打了一个字母：画成和有词块时同一个字母行（深色底、光标），不画卡片
+    e.preedit = "";
+    e.sel_location = -1;
+    e.letters = "w";
+    e.cursor = 1;
+    Laid L(e, 15, false, false, 900, false);
+    CHECK(!L.v->card && L.v->run_count == 1 && L.v->hit_count == 1 && L.v->box_count == 2);
+    CHECK(L.Run("w") != nullptr && L.Run("w")->font == NOVA_FONT_LETTER);
   }
   {
     c.sel_location = 1;  // 有效选中范围：已转换 DIM，选中 PRIMARY
