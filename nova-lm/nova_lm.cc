@@ -566,9 +566,15 @@ class NovaLmFilter : public rime::Filter {
       if (ok) {
         ctx->set_property("nova_tree", out);
         // Re-picked blocks and 的/地/得: the first candidate (what space commits) carries the same text as the tree.
-        if (retexted_ && !taken.empty())
-          taken[0] = rime::New<rime::SimpleCandidate>(taken[0]->type(), taken[0]->start(), taken[0]->end(),
-                                                      encode(shown_top_), taken[0]->comment(), taken[0]->preedit());
+        if (retexted_ && !taken.empty()) {
+          auto original = taken[0];
+          taken[0] = rime::New<rime::SimpleCandidate>(original->type(), original->start(), original->end(),
+                                                      encode(shown_top_), original->comment(), original->preedit());
+          // 只打一个词时首选就是词库里的这个词（不是 sentence），换掉它整个候选里就没了
+          // （hui 找不到「会」，nova-macos#6）：放回第二位。整句的首选是解码出来的句子，后面还有各个词，照旧换掉。
+          if (original->type() != "sentence" && original->text() != taken[0]->text())
+            taken.insert(taken.begin() + 1, original);
+        }
         if (debug_) {
           // first number: GPT-2 work; pull= time the upstream filters took to yield their sentences
           auto t2 = std::chrono::steady_clock::now();
