@@ -42,6 +42,8 @@ switches:
 engine:
   processors:
     - ascii_composer
+    # 全拼打成邮箱、网址时把内部编码换回打的字母，要在 recognizer 之前。
+    - lua_processor@*nova_raw_keys
     - recognizer
     - key_binder
     # 反引号加两个小写字母等于大写辅助码：ni`re 就是 niRE。
