@@ -586,7 +586,10 @@ class NovaLmFilter : public rime::Filter {
       }
     }
     for (const auto &cand : taken) head->Append(cand);
-    return head + translation;
+    // librime's operator+ returns nullptr when both sides are empty; later Lua filters
+    // (nova_english) would then get a nil input. Hand them the empty upstream instead.
+    rime::an<rime::Translation> merged = head + translation;
+    return merged ? merged : translation;
   }
 
  private:
