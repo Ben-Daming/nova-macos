@@ -116,7 +116,7 @@ final class NovaPanel: NSPanel {
   }
 
   func update(_ content: NovaContent) {
-    if content.preedit.isEmpty && content.candidates.isEmpty {
+    if content.preedit.isEmpty && content.candidates.isEmpty && content.letters.isEmpty {
       if !statusMessage.isEmpty {
         showStatus(statusMessage)
         statusMessage = ""
