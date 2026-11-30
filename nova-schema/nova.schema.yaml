@@ -45,6 +45,8 @@ switches:
 
 engine:
   processors:
+    # 单字组词：不吃键，只看按键和上屏，判断连着上屏的两个单字中间有没有断开。要在最前面，每个键都看得到。
+    - lua_processor@*nova_pairs
     - ascii_composer
     # 输入中按小键盘的键换成主键盘同一个键，要在 nova_raw_keys 之前（小键盘 . 也要能打网址）。
     - lua_processor@*nova_keypad
@@ -80,6 +82,8 @@ engine:
     - nova_lm_filter
     # 中英混输：中文解得不好时英文当首选，不然排第 2 位。要在 GPT-2 之后，看的是最终的首选。
     - lua_filter@*nova_english
+    # 单字组词学到的词（lua/nova_pairs.lua）排第 2 位。要在 GPT-2 之后：它会重写树里的备选。
+    - lua_filter@*nova_pairs_filter
     - uniquifier
     # 全拼、别家双拼时把候选的 preedit 换回打的字母（nova-windows#9），要在最后。
     - lua_filter@*nova_raw_preedit
