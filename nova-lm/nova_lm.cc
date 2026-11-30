@@ -21,7 +21,8 @@
 // With `repick` on, a block GPT-2 would write differently (its share is below `repick_tau` and
 // another text has a larger share) takes that text: the first candidate and the tree change, and
 // the decoder's text becomes the alternative. Blocks nova_sentences froze (s flag) and blocks the
-// user chose stay as they are, and so do blocks with an abbreviated syllable (full-pinyin `nh`, see
+// user chose stay as they are, and so do blocks whose text the user picked before (w flag, nova_picked.lua:
+// nova-macos#19) and blocks with an abbreviated syllable (full-pinyin `nh`, see
 // kWildcard); they are still marked orange and keep GPT-2's alternative. Off unless nova_lm/repick is set; nova.schema.yaml turns it on.
 // Typed key by key over the same 26 domains
 // (repick_tau 0.2): whole sentences right 57.4% -> 77.3%, 1387 sentences fixed and 96 broken of
@@ -600,6 +601,7 @@ class NovaLmFilter : public rime::Filter {
     bool frozen, swapped = false;  // frozen: s flag; swapped: re-picked on this key
     bool de = false;  // a 的/地/得 of the block is not the decoder's, see the header
     bool abbr = false;  // has an abbreviated syllable (second character kWildcard): not re-picked
+    bool user = false;  // w flag: the user picked this text before (nova_picked.lua): not re-picked
     char mark = 0;      // '&' merged by the entity head, '%' cut out of a larger block, see merge_entities
     float conf = 1.f;
     u32string alt;
@@ -1154,6 +1156,7 @@ class NovaLmFilter : public rime::Filter {
       blk.focus = flags.find('f') < flags.find('a');
       blk.aux = flags.find('x') < flags.find('a');
       blk.frozen = flags.find('s') < flags.find('a');
+      blk.user = flags.find('w') < flags.find('a');
       vector<string> codes = codes_of(blk.fields[3]);
       u32string text = decode(split(blk.fields[4], '\x1f')[0]);
       if (codes.empty() || codes.size() != text.size()) return false;
@@ -1299,7 +1302,7 @@ class NovaLmFilter : public rime::Filter {
       if (blk.de) retext(blk, top.substr(blk.a, blk.b - blk.a));
       double alt_mass = assess(blk);
       u32string cur = top.substr(blk.a, blk.b - blk.a);
-      if (repick_ && !blk.aux && !blk.abbr && !blk.focus && (!blk.frozen || repick_frozen_) && blk.alt.size() == cur.size() &&
+      if (repick_ && !blk.aux && !blk.abbr && !blk.user && !blk.focus && (!blk.frozen || repick_frozen_) && blk.alt.size() == cur.size() &&
           blk.conf < repick_tau_ && alt_mass > blk.conf) {
         top.replace(blk.a, cur.size(), blk.alt);
         retext(blk, blk.alt);

@@ -4,6 +4,7 @@
 -- 用词频做 beam search，得到几条完整读法。首选仍是翻译器（带语法模型）的结果。
 
 local bounds = require("nova_bounds")
+local picked = require("nova_picked")
 
 local MAX_WORD_SYLLABLES = 6   -- 一次查询覆盖的最长词
 local WORDS_PER_SPAN = 6       -- 每段保留的词数
@@ -1034,6 +1035,8 @@ local function serialize(env, blocks, tokens, offsets, focus, ages, cursor_sylla
         if block.overview then flags = flags .. "o" end
         if block.uncertain then flags = flags .. "u" end
         if block.frozen then flags = flags .. "s" end
+        -- 块的文字是用户改过、记进用户词库的词（nova_picked）：nova_lm_filter 不改它（nova-macos#19）。
+        if picked.has(block.text) then flags = flags .. "w" end
         local from, to = offsets[block.first], offsets[block.last] + #tokens[block.last]
         flags = flags .. "a" .. (ages[from .. ":" .. to .. ":" .. block.text] or 0)
         local fields = { flags, tostring(offsets[block.first]), tostring(offsets[block.last] + #tokens[block.last]),

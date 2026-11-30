@@ -22,6 +22,7 @@
 
 local bounds = require("nova_bounds")
 local words = require("nova_words")
+local picked = require("nova_picked")
 
 -- 全拼简拼的音节是「声母键 + 通配符」两个字符（nVhV），见 nova.schema.yaml 的 abbrev 规则和 nova_quanpin。
 local WILDCARD = "V"
@@ -306,6 +307,8 @@ local function write_word(env, code, text)
     -- 上屏时 librime 开了事务，写的东西在 LevelDB 的 WriteBatch 里，下一次上屏前查不到：写完马上提交，
     -- 紧接着打下一句就能用上。
     memory:finish_session()
+    -- 记成用户特意选的词：nova_lm_filter 不改它（nova-macos#19），见 nova_picked。
+    picked.put(text)
     return true
 end
 
@@ -377,8 +380,16 @@ function learn_words(env, ctx, text)
 end
 
 -- 走 ctx:select 才会记进用户词库；菜单里找不到（被 max_homophones 截掉）时直接上屏。
+-- 备选盖住整段输入时（like 选「立刻」换掉「李克」），树上没有选过的块，learn_words 记不到：这个词
+-- （2 个音节起）在这里写进用户词库、记进 nova_picked。nova_lm_filter 不改这些词（nova-macos#19），下次直接出。
 local function commit_alternative(env, seg, text)
     local ctx = env.engine.context
+    local input = ctx.input:sub(seg._start + 1, seg._end)
+    local code = block_code(input, { from = 0, to = #input })
+    local count = #code // 2
+    if count >= 2 and count <= LEARN_MAX and utf8.len(text) == count and not write_word(env, code, text) then
+        log.error("nova_tree_keys: 取不到辅助码，词没写进用户词库：" .. code .. " " .. text)
+    end
     for i = 0, seg.menu:prepare(100) - 1 do
         local cand = seg.menu:get_candidate_at(i)
         if cand and cand.text == text then
@@ -712,6 +723,8 @@ local function delete_word(env, seg, blocks, focus)
             deleted = deleted + forget(env, { table.unpack(pairs, from, to) }, text)
             -- 还没记满次数的（nova_words.txt）也一起删。
             if to > from then words.remove(table.concat(pairs, "", from, to), text) end
+            -- 用户删了这个词，GPT-2 又可以改它。
+            if to > from then picked.remove(text) end
         end
     end
     if deleted == 0 then return end
