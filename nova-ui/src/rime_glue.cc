@@ -37,18 +37,20 @@ bool Property(void* api, uintptr_t session, const char* name, size_t capacity, s
 NovaUIContentHandle* nova_ui_rime_assemble(void* api, uintptr_t session, const NovaUIAssembleInput* base) {
   NovaUIAssembleInput in = *base;
   const char* input = A(api)->get_input(session);
-  std::string tree, list, cursor, raw, map;
+  std::string tree, list, cursor, raw, map, caret;
   const bool has_tree = Property(api, session, "nova_tree", 8192, &tree);
   const bool has_list = Property(api, session, "nova_list", 1024, &list);
   const bool has_cursor = Property(api, session, "nova_cursor", 32, &cursor);
   const bool has_raw = Property(api, session, "nova_qp_raw", 4096, &raw);
   const bool has_map = Property(api, session, "nova_qp_map", 16384, &map);
+  const bool has_caret = Property(api, session, "nova_qp_caret", 64, &caret);
   in.input = input ? input : "";
   in.prop_tree = has_tree ? tree.c_str() : nullptr;
   in.prop_list = has_list ? list.c_str() : nullptr;
   in.prop_cursor = has_cursor ? cursor.c_str() : nullptr;
   in.prop_qp_raw = has_raw ? raw.c_str() : nullptr;
   in.prop_qp_map = has_map ? map.c_str() : nullptr;
+  in.prop_qp_caret = has_caret ? caret.c_str() : nullptr;
   return nova_ui_assemble(&in);
 }
 
@@ -58,6 +60,12 @@ int nova_ui_rime_pin_alternative(void* api, uintptr_t session, int label) {
 
 int nova_ui_rime_move_cursor(void* api, uintptr_t session, int position) {
   A(api)->set_property(session, "nova_cursor", std::to_string(position).c_str());
+  return A(api)->process_key(session, kKeyF20, 0) ? 1 : 0;
+}
+
+// 全拼的拼音光标：lua/nova_quanpin.lua 收到 F20 时按 nova_qp_click 移光标。
+int nova_ui_rime_move_letter_cursor(void* api, uintptr_t session, int letter) {
+  A(api)->set_property(session, "nova_qp_click", std::to_string(letter).c_str());
   return A(api)->process_key(session, kKeyF20, 0) ? 1 : 0;
 }
 

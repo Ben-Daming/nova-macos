@@ -303,6 +303,19 @@ NovaUIContentHandle* nova_ui_assemble(const NovaUIAssembleInput* in) {
     h->candidates.push_back({h->label_s[i].c_str(), h->text_s[i].c_str(), h->comment_s[i].c_str()});
   }
 
+  // 拼音光标：nova_qp_caret 记的双拼光标和 nova_cursor 对得上时才用，否则按 cursor 换算。
+  int letter_cursor = -1;
+  if (!h->letter_map.empty() && in->prop_qp_caret) {
+    const std::string caret = in->prop_qp_caret;
+    const size_t colon = caret.find(':');
+    int r = 0, c = 0;
+    if (colon != std::string::npos && nova::ParseInt(caret.substr(0, colon), &r) &&
+        nova::ParseInt(caret.substr(colon + 1), &c) && c == cursor && r >= 0 &&
+        r <= static_cast<int>(h->letters.size())) {
+      letter_cursor = r;
+    }
+  }
+
   NovaUIContent& v = h->view;
   v.preedit = h->preedit.c_str();
   v.sel_location = in->sel_location;
@@ -316,6 +329,8 @@ NovaUIContentHandle* nova_ui_assemble(const NovaUIAssembleInput* in) {
   v.candidates = h->candidates.data();
   v.candidate_count = count;
   v.highlighted = in->highlighted;
+  v.has_letter_cursor = letter_cursor >= 0 ? 1 : 0;
+  v.letter_cursor = letter_cursor >= 0 ? letter_cursor : 0;
   return h;
 }
 

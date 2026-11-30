@@ -116,6 +116,10 @@ typedef struct {
   const NovaUICandidate* candidates;
   int candidate_count;
   int highlighted;
+  /* 全拼的拼音光标（第几个拼音字母之前），可以在音节中间，光标竖线画在这里。
+   * has_letter_cursor 为 0 时按 cursor 和 letter_map 换算（清零的内容就是这样）。来自属性 nova_qp_caret，见 lua/nova_quanpin.lua。 */
+  int has_letter_cursor;
+  int letter_cursor;
 } NovaUIContent;
 
 /* ---- nova_tree 解析 ---- */
@@ -163,6 +167,8 @@ typedef struct {
   const char* const* comments;
   const char* const* labels;
   int label_count;
+  /* 属性 nova_qp_caret（`拼音位置:双拼光标`），没有传 NULL。 */
+  const char* prop_qp_caret;
 } NovaUIAssembleInput;
 
 typedef struct NovaUIContentHandle NovaUIContentHandle;
@@ -225,7 +231,8 @@ typedef enum {
   NOVA_ACTION_SELECT = 0, /* 选第 value 个候选（当前页，从 0 起） */
   NOVA_ACTION_PIN,        /* 第 value 个备选（从 1 起），和数字键同一个编号 */
   NOVA_ACTION_FOCUS,      /* 第 value 个词块成为焦点（光标移到它的末尾） */
-  NOVA_ACTION_CURSOR      /* 把原始字母光标移到第 value 个字母之前 */
+  NOVA_ACTION_CURSOR,     /* 把原始字母光标移到第 value 个字母之前 */
+  NOVA_ACTION_LETTER      /* 全拼（letter_map 非空）：把拼音光标移到第 value 个拼音字母之前，可以在音节中间 */
 } NovaUIActionKind;
 
 typedef struct {

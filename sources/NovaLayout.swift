@@ -98,6 +98,8 @@ struct NovaContent {
   // 全拼时 letters 是拼音，而光标和词块范围是双拼编码里的位置：letterMap[编码位置] = 拼音位置。
   // 空表示 letters 就是编码。
   var letterMap = [Int]()
+  // 全拼的拼音光标（第几个拼音字母之前，可以在音节中间）。nil 时按 cursor 和 letterMap 换算。
+  var letterCursor: Int?
   var candidates = [NovaCandidate]()
   var highlighted = 0
 
@@ -111,6 +113,7 @@ struct NovaContent {
     letters = view.letters.map { String(cString: $0) } ?? ""
     cursor = Int(view.cursor)
     letterMap = (0..<Int(view.letter_map_count)).map { Int(view.letter_map[$0]) }
+    letterCursor = view.has_letter_cursor != 0 ? Int(view.letter_cursor) : nil
     candidates = (0..<Int(view.candidate_count)).map {
       let candidate = view.candidates[$0]
       return NovaCandidate(label: candidate.label.map { String(cString: $0) } ?? "",
@@ -179,6 +182,8 @@ enum NovaAction: Equatable {
   case focus(Int)
   // 把原始字母光标移到第几个字母之前。
   case cursor(Int)
+  // 全拼：把拼音光标移到第几个拼音字母之前（可以在音节中间）。
+  case letter(Int)
 }
 
 // 测宽回调要带的上下文：每个字体角色对应的字体。
@@ -234,6 +239,8 @@ private final class NovaCContent {
     content.sel_length = Int32(source.selRange.length)
     content.letters = cString(source.letters)
     content.cursor = Int32(source.cursor)
+    content.has_letter_cursor = source.letterCursor == nil ? 0 : 1
+    content.letter_cursor = Int32(source.letterCursor ?? 0)
     content.highlighted = Int32(source.highlighted)
   }
 
@@ -334,6 +341,7 @@ struct NovaLayout {
       case NOVA_ACTION_SELECT: .select(Int(hit.value))
       case NOVA_ACTION_PIN: .pin(Int(hit.value))
       case NOVA_ACTION_FOCUS: .focus(Int(hit.value))
+      case NOVA_ACTION_LETTER: .letter(Int(hit.value))
       default: .cursor(Int(hit.value))
       }
       return Hit(rect: rect(hit.rect), action: action)

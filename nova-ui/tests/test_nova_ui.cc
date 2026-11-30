@@ -216,6 +216,20 @@ static void TestAssemble() {
     CHECK(nova_ui_letter_position(a.v, 99) == 5);  // 夹在范围内
     CHECK(nova_ui_code_position(a.v, 3) == 3);     // 第一个不小于 3 的是下标 3（值 4）
     CHECK(nova_ui_code_position(a.v, 99) == 4);
+    CHECK(!a.v->has_letter_cursor);
+    // 拼音光标：记的双拼光标对得上 nova_cursor 才用
+    x.prop_cursor = "3";
+    x.prop_qp_caret = "4:3";
+    Assembled c(x);
+    CHECK(c.v->has_letter_cursor && c.v->letter_cursor == 4);
+    x.prop_qp_caret = "4:2";
+    Assembled d(x);
+    CHECK(!d.v->has_letter_cursor);
+    x.prop_qp_caret = "9:3";  // 超出拼音长度
+    Assembled e(x);
+    CHECK(!e.v->has_letter_cursor);
+    x.prop_cursor = nullptr;
+    x.prop_qp_caret = nullptr;
     x.prop_qp_map = "0,1,2";
     Assembled b(x);
     CHECK_STR(b.v->letters, "woni");
@@ -503,14 +517,34 @@ static void TestLayoutLetters() {
     // 块 [0,2) 对应拼音位置 [0,2)；块 [2,4) 对应 [2,5)
     CHECK_NEAR(L.v->boxes[1].rect.width, 2 * 8 - 2);
     CHECK_NEAR(L.v->boxes[2].rect.width, 3 * 8 - 2);
-    // 点第 2 个字母（拼音下标 1，落在「wo」里）：编码位置是第一个不小于 2 的 -> 2
-    // 点撇号（下标 2）：不小于 3 的最小值在编码位置 3（map[3]=4）
+    // 全拼点字母按拼音位置：第 i 个拼音字母 -> 拼音光标 i+1，可以落在音节中间
     int values[5], k = 0;
-    for (int i = 0; i < L.v->hit_count; i++) if (L.v->hits[i].action == NOVA_ACTION_CURSOR) values[k++] = L.v->hits[i].value;
+    for (int i = 0; i < L.v->hit_count; i++) if (L.v->hits[i].action == NOVA_ACTION_LETTER) values[k++] = L.v->hits[i].value;
     CHECK(k == 5);
-    CHECK(values[1] == 2 && values[2] == 3 && values[4] == 4);
+    CHECK(values[0] == 1 && values[1] == 2 && values[2] == 3 && values[4] == 5);
     // 字母着色：被块覆盖的是白色，撇号（下标 2）也在块 [2,5) 内
     CHECK(L.v->runs[0].color == NOVA_COLOR_PRIMARY);
+    // 光标按编码位置 4 -> 拼音位置 5
+    auto caret_x = [](const Laid& laid) {
+      for (int i = 0; i < laid.v->box_count; i++)
+        if (laid.v->boxes[i].color == NOVA_COLOR_FOCUS && laid.v->boxes[i].radius == 1) return laid.v->boxes[i].rect.x;
+      return -1.0;
+    };
+    CHECK_NEAR(caret_x(L), 18 + 5 * 8 - 1);
+  }
+  {
+    // 拼音光标停在音节中间（拼音位置 4，「n」后面）：竖线画在拼音位置上
+    c.has_letter_cursor = 1;
+    c.letter_cursor = 4;
+    Laid L(c, 15, false, false, 900, false);
+    bool found = false;
+    for (int i = 0; i < L.v->box_count; i++)
+      if (L.v->boxes[i].color == NOVA_COLOR_FOCUS && L.v->boxes[i].radius == 1) {
+        found = true;
+        CHECK_NEAR(L.v->boxes[i].rect.x, 18 + 4 * 8 - 1);
+      }
+    CHECK(found);
+    c.has_letter_cursor = 0;
   }
   nova_ui_tree_free(t);
 }

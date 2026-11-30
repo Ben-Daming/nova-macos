@@ -30,6 +30,8 @@ NovaUIContentHandle* nova_ui_rime_assemble(void* api, uintptr_t session, const N
 int nova_ui_rime_pin_alternative(void* api, uintptr_t session, int label);
 /* 点击字母或词块：改原始字母光标，再发 F20 让 nova_tree_keys.lua 按新光标重画树。 */
 int nova_ui_rime_move_cursor(void* api, uintptr_t session, int position);
+/* 全拼：把拼音光标移到第 letter 个拼音字母之前（可以在音节中间），见 NOVA_ACTION_LETTER。 */
+int nova_ui_rime_move_letter_cursor(void* api, uintptr_t session, int letter);
 /* 滚轮翻页和 PageUp/PageDown 走同一条路，由 nova_tree_keys.lua 处理：有焦点块时翻它的备选，
  * 否则翻普通候选列表（第一次只打开列表，停在第一页）。 */
 int nova_ui_rime_turn_page(void* api, uintptr_t session, int up);

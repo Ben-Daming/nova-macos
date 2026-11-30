@@ -70,10 +70,62 @@ enum NovaOptions {
     NotificationCenter.default.post(name: changed, object: nil)
   }
 
+  // 输入中改错的按键：每个动作从几组键里选一组，存在 NovaHotkey.<动作>，设给 Rime 的是 kb_<动作>_<预设>，
+  // 见 lua/nova_hotkeys.lua。不提供 Control+←/→：macOS 用它切桌面。
+  struct HotkeyAction {
+    let id: String
+    let name: String
+    let presets: [(id: String, name: String)]
+    let fallback: String
+    // lua 认的全部预设（包括这里不提供的），没选的都设成假，Rime 才不会用 lua 里的默认。
+    let rimePresets: [String]
+  }
+
+  static let hotkeyActions: [HotkeyAction] = [
+    HotkeyAction(id: "letter", name: "光标逐个字母移动",
+                 presets: [("plain", "← →"), ("alt", "⌥← ⌥→"), ("shift", "⇧← ⇧→")],
+                 fallback: "plain", rimePresets: ["plain", "alt", "ctrl", "shift"]),
+    HotkeyAction(id: "syllable", name: "光标按音节跳",
+                 presets: [("plain", "← →"), ("alt", "⌥← ⌥→"), ("shift", "⇧← ⇧→")],
+                 fallback: "alt", rimePresets: ["plain", "alt", "ctrl", "shift"]),
+    HotkeyAction(id: "focus", name: "换焦点词（往后、往前）",
+                 presets: [("tab", "Tab ⇧Tab"), ("plain", "→ ←"), ("alt", "⌥→ ⌥←"), ("shift", "⇧→ ⇧←")],
+                 fallback: "tab", rimePresets: ["tab", "shift", "alt", "ctrl", "plain"]),
+    HotkeyAction(id: "resize", name: "焦点词让出、并进一个字",
+                 presets: [("brackets", "[ ]"), ("comma", ", .（不再用 , . 翻页）")],
+                 fallback: "brackets", rimePresets: ["brackets", "comma", "shift"])
+  ]
+
+  // 几组方向键之间会撞：plain、alt、shift 是同一组键时不能分给两个动作。
+  static func hotkey(_ action: String) -> String {
+    guard let item = hotkeyActions.first(where: { $0.id == action }) else { return "" }
+    let saved = UserDefaults.standard.string(forKey: "NovaHotkey.\(action)") ?? ""
+    return item.presets.contains { $0.id == saved } ? saved : item.fallback
+  }
+
+  // 被别的动作占着时返回那个动作的名字，不改。
+  @discardableResult
+  static func setHotkey(_ action: String, _ preset: String) -> String? {
+    if let other = hotkeyActions.first(where: { $0.id != action && hotkey($0.id) == preset }) {
+      return other.name
+    }
+    UserDefaults.standard.set(preset, forKey: "NovaHotkey.\(action)")
+    NotificationCenter.default.post(name: changed, object: nil)
+    return nil
+  }
+
+  static func hotkeyName(_ action: String, _ preset: String) -> String {
+    hotkeyActions.first { $0.id == action }?.presets.first { $0.id == preset }?.name ?? preset
+  }
+
   // 要设给 Rime 的所有选项。单选组每一项都设，选中的为真。
   static var all: [(String, Bool)] {
     let current = layout
-    return layouts.map { ($0.id, $0.id == current) } + toggles.map { ($0.id, toggle($0.id)) }
+    let keys = hotkeyActions.flatMap { item in
+      let chosen = hotkey(item.id)
+      return item.rimePresets.map { ("kb_\(item.id)_\($0)", $0 == chosen) }
+    }
+    return layouts.map { ($0.id, $0.id == current) } + toggles.map { ($0.id, toggle($0.id)) } + keys
   }
 }
 
@@ -170,6 +222,8 @@ private struct OptionsTab: View {
             }))
         }
         Divider()
+        NovaHotkeySection()
+        Divider()
         Text("中英切换：单按 Shift。").foregroundColor(.secondary)
         Divider()
         NovaAuxSection()
@@ -177,6 +231,44 @@ private struct OptionsTab: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(8)
+    }
+  }
+}
+
+// 输入中改错的按键：每个动作一个下拉菜单。两个动作不能用同一组键，被占着的选项变灰，
+// 选了也不生效并提示（菜单里的变灰在有的系统版本上不起作用）。
+private struct NovaHotkeySection: View {
+  @State private var chosen = Dictionary(uniqueKeysWithValues: NovaOptions.hotkeyActions.map { ($0.id, NovaOptions.hotkey($0.id)) })
+  @State private var warning = ""
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 8) {
+      Text("输入中改错的按键").font(.headline)
+      ForEach(NovaOptions.hotkeyActions, id: \.id) { action in
+        HStack {
+          Text(action.name).frame(width: 190, alignment: .leading)
+          Picker("", selection: Binding(
+            get: { chosen[action.id] ?? action.fallback },
+            set: { preset in
+              if let other = NovaOptions.setHotkey(action.id, preset) {
+                warning = "「\(NovaOptions.hotkeyName(action.id, preset))」已经用于「\(other)」，先给那一项换一组键。"
+              } else {
+                warning = ""
+              }
+              chosen[action.id] = NovaOptions.hotkey(action.id)
+            })) {
+            ForEach(action.presets, id: \.id) { preset in
+              Text(preset.name).tag(preset.id)
+                .disabled(NovaOptions.hotkeyActions.contains { $0.id != action.id && chosen[$0.id] == preset.id })
+            }
+          }
+          .labelsHidden()
+          .frame(width: 200)
+        }
+      }
+      if !warning.isEmpty { Text(warning).foregroundColor(.orange) }
+      Text("全拼和双拼都按字母移动光标；在音节中间打字、退格会按新的拼音重新切分。")
+        .foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
     }
   }
 }
@@ -192,9 +284,9 @@ private struct HelpTab: View {
     ]),
     ("改错", [
       ("橙色、紫色的词", "紫色是 Nova 替你改过的词，橙色多是打错了键。备选在下面，按数字改；; 等于 1。"),
-      ("移到某个词", "←/→ 逐个字母，Tab 往后跳一个词，Shift+Tab 往前。焦点词是黄底。"),
+      ("移到某个词", "←/→ 逐个字母，⌥←/⌥→ 按音节跳，Tab 往后跳一个词，Shift+Tab 往前。焦点词是黄底。这些键可以在「选项」里换。"),
       ("换焦点词", "↓/↑ 换成下一个、上一个备选；-/= 或滚轮翻页。"),
-      ("切分错了", "焦点词上按 [ 让出最后一个字给右边，按 ] 把右边第一个字并进来。"),
+      ("切分错了", "焦点词上按 [ 让出最后一个字给右边，按 ] 把右边第一个字并进来（可在「选项」里换成 , .）。"),
       ("打错键", "编码不成立时，卡住的那段显示成橙色字母，备选是改一个键后的写法。"),
       ("删掉学错的词", "焦点词上按 Shift+Delete 或 Control+K。")
     ]),

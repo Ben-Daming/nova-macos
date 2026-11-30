@@ -1,7 +1,8 @@
 -- nova_tree_keys -- 树状候选的改错按键，以及原始字母光标。
 -- 输入框里显示原始字母，光标（nova_cursor 属性，空表示在末尾）可以停在任意字母前后：
---   ←/→ 逐个字母移动，Shift+←/→（Tab/Shift+Tab 经 key_binder 变成它们）跳到下一个/上一个词块的末尾，
---   Home/End 到开头/末尾；光标在中间时打字插入到光标处，退格删光标前的字母，Delete 删光标后的。
+--   ←/→ 逐个字母移动，Option+←/→（Mac）或 Ctrl+←/→（Windows）按音节跳，Tab/Shift+Tab 跳到下一个/上一个词块的末尾，
+--   Home/End 到开头/末尾；这几个动作和下面的 [ ] 用哪组键可以在设置里换，见 nova_hotkeys。
+--   光标在中间时打字插入到光标处，退格删光标前的字母，Delete 删光标后的。
 -- Rime 自己的光标始终在末尾，所以候选总是覆盖整句。光标前一个字母所在的词块是焦点，数字键只选它；
 -- 有焦点时 -/=、,/.（PageUp/PageDown）翻这个词的备选；↓/↑ 把这个词直接换成下一个/上一个备选，
 -- 一直按 ↑ 回到原来的词，见 cycle。
@@ -13,7 +14,7 @@
 -- （显 + 时期 → 显示器）；用户选过的块不管在哪都保留。选的词覆盖整个输入时直接上屏。
 -- 空格不管光标在哪都上屏整句；全拼末尾的半个音节由树把补全结果覆盖到整个输入，直接上屏；
 -- 双拼或树没建出来时仍只上屏前面的完整部分，见 commit_before_pending。
--- ; 等于数字 1。有焦点时 [ / ] 伸缩焦点块：[ 让出最后一个音节给右边的块，让出的音节和右边那块一起单独解码，见 shrink；
+-- ; 等于数字 1。有焦点时 [ / ]（默认，可换）伸缩焦点块：[ 让出最后一个音节给右边的块，让出的音节和右边那块一起单独解码，见 shrink；
 -- ] 往右扩一个音节，把右边那块的第一个音节并进来，文字不重新解码，见 expand。没有焦点时 [ ] 照常是标点。
 -- Shift+Delete 或 Control+Delete（Control+K 经 key_binder 变成前者）：把焦点块的词从用户词库里删掉，
 -- 没有焦点时删最后一块，见 delete_word。
@@ -21,18 +22,19 @@
 -- 选过字或 ] 并过的块上屏时连同邻块写进用户词库，下次直接出，见 learn_words。
 
 local bounds = require("nova_bounds")
+local hotkeys = require("nova_hotkeys")
 local words = require("nova_words")
 local picked = require("nova_picked")
 
 -- 全拼简拼的音节是「声母键 + 通配符」两个字符（nVhV），见 nova.schema.yaml 的 abbrev 规则和 nova_quanpin。
 local WILDCARD = "V"
 
-local LEFT, RIGHT, SPACE = 0xff51, 0xff53, 0x20
+local SPACE = 0x20
 local RETURN = 0xff0d
 local HOME, END, BACKSPACE, DELETE = 0xff50, 0xff57, 0xff08, 0xffff
 local PAGE_UP, PAGE_DOWN, COMMA, PERIOD = 0xff55, 0xff56, 0x2c, 0x2e
 local UP, DOWN = 0xff52, 0xff54
-local SEMICOLON, BRACKET_LEFT, BRACKET_RIGHT = 0x3b, 0x5b, 0x5d
+local SEMICOLON = 0x3b
 -- Swift 改了 nova_cursor（点击字母或词块）之后发这个键，让树按新光标重画。
 local REFRESH = 0xffd1
 
@@ -43,6 +45,7 @@ local function clear(ctx)
     ctx:set_property("nova_tree", "")
     ctx:set_property("nova_tree_input", "")
     ctx:set_property("nova_cursor", "")
+    ctx:set_property("nova_qp_caret", "")
     ctx:set_property("nova_alt_page", "")
     ctx:set_property("nova_cycle", "")
     ctx:set_property("nova_redecode", "")
@@ -70,7 +73,9 @@ local function cursor_of(ctx)
 end
 
 -- focused=false 时回到末尾、没有焦点。移动光标时备选回到第一页。
+-- 全拼停在音节中间的拼音光标（nova_qp_caret，见 nova_quanpin）不再作数，由 nova_quanpin 按新光标重算。
 local function set_cursor(ctx, cursor, focused)
+    ctx:set_property("nova_qp_caret", "")
     if focused == false or (focused == nil and cursor >= #ctx.input) then
         ctx:set_property("nova_cursor", "")
     else
@@ -120,6 +125,7 @@ local function insert_at_cursor(ctx, text)
     local input, cursor = ctx.input, cursor_of(ctx)
     shift_properties(ctx, cursor, 0, 1, text:match("^[A-Z]$") ~= nil)
     ctx:set_property("nova_cursor", tostring(cursor + 1))
+    ctx:set_property("nova_qp_caret", "")
     ctx:set_property("nova_alt_page", "")
     ctx.input = input:sub(1, cursor) .. text .. input:sub(cursor + 1)
 end
@@ -130,6 +136,7 @@ local function delete_at_cursor(ctx, before)
     if at < 0 or at >= #input then return end
     shift_properties(ctx, at, 1, 0)
     ctx:set_property("nova_cursor", tostring(at))
+    ctx:set_property("nova_qp_caret", "")
     ctx:set_property("nova_alt_page", "")
     if #input == 1 then ctx:clear() return end
     ctx.input = input:sub(1, at) .. input:sub(at + 2)
@@ -489,7 +496,30 @@ local function choose(env, seg, blocks, chosen, alt)
     ctx:refresh_non_confirmed_composition()
 end
 
--- Shift+←/→：跳到上一个/下一个词块的末尾。没有焦点时往左到最后一块、往右到第一块；
+-- 按音节跳（默认 Option/Ctrl+←/→，见 nova_hotkeys）：光标移到上一个/下一个音节边界，规则和逐个字母移动一样：
+-- 没有焦点时往左从末尾算、往右不动；往右到末尾时焦点留在最后一块，再往右取消焦点。
+-- 全拼、别家双拼由 nova_quanpin 按拼音的音节处理，走不到这里。
+local function move_syllable(ctx, step)
+    local cursor, focused = cursor_of(ctx)
+    local inside = cursor < #ctx.input
+    local list = { 0 }
+    for _, range in ipairs(syllable_ranges(ctx.input)) do list[#list + 1] = range[2] end
+    list[#list + 1] = #ctx.input
+    if step < 0 then
+        local from, target = focused and cursor or #ctx.input, 0
+        for i = #list, 1, -1 do if list[i] < from then target = list[i] break end end
+        set_cursor(ctx, target, true)
+    else
+        if not focused then return end
+        local target
+        for _, b in ipairs(list) do if b > cursor then target = b break end end
+        if not target or (target >= #ctx.input and not inside) then set_cursor(ctx, #ctx.input, false)
+        else set_cursor(ctx, target, true) end
+    end
+    ctx:refresh_non_confirmed_composition()
+end
+
+-- 换焦点词块（默认 Tab/Shift+Tab，见 nova_hotkeys）：跳到上一个/下一个词块的末尾。没有焦点时往左到最后一块、往右到第一块；
 -- 最后一块再往右回到没有焦点，所以一直按 Tab 是循环：第一块 … 最后一块、没有焦点、第一块。
 local function jump_block(ctx, blocks, step)
     local cursor, focused = cursor_of(ctx)
@@ -799,10 +829,13 @@ local function is_code_letter(code)
 end
 
 local function func(key, env)
-    if not env.enabled or key:release() or key:alt() or key:super() then return 2 end
+    if not env.enabled or key:release() or key:super() then return 2 end
     local code = key.keycode
     local ctx = env.engine.context
     if not ctx:is_composing() then return 2 end
+    -- 光标移动、换焦点块、伸缩用哪组键由设置决定。class 是这个键所在的那组键（分没分给动作都有）。
+    local action, step, class = hotkeys.action(key, ctx)
+    if key:alt() and not class then return 2 end
     -- 删词。显示普通列表时（没有树，或用户在翻页）交给 Rime 自己删高亮的候选。
     if code == DELETE and (key:ctrl() or key:shift()) then
         local tree = ctx:get_property("nova_tree") or ""
@@ -812,7 +845,7 @@ local function func(key, env)
         delete_word(env, seg, blocks, focus)
         return 1
     end
-    if key:ctrl() then return 2 end
+    if key:ctrl() and not class then return 2 end
     -- 回车原样上屏用户打的字母。全拼在引擎里的输入已经换成了双拼码（git 会变成 yi+t），
     -- 直接交给 Rime 的 express_editor 会提交 yit；用户要的是 git。
     -- 别家双拼（小鹤、微软、搜狗）也一样换成了自然码：小鹤 will 在引擎里是 widl（nova-macos#9）。
@@ -839,17 +872,20 @@ local function func(key, env)
     if inside and is_code_letter(code) then insert_at_cursor(ctx, string.char(code)) return 1 end
     if code == BACKSPACE and inside then delete_at_cursor(ctx, true) return 1 end
     if code == DELETE and inside then delete_at_cursor(ctx, false) return 1 end
-    if code == LEFT and not key:shift() then
+    if action == "letter" and step < 0 then
         set_cursor(ctx, focused and cursor - 1 or #ctx.input - 1, true) ctx:refresh_non_confirmed_composition() return 1
     end
-    if code == RIGHT and not key:shift() then
+    if action == "letter" then
         if not focused then return 1 end
         set_cursor(ctx, cursor + 1, cursor + 1 <= #ctx.input and inside) ctx:refresh_non_confirmed_composition() return 1
     end
+    if action == "syllable" then move_syllable(ctx, step) return 1 end
     if code == HOME then set_cursor(ctx, 0, true) ctx:refresh_non_confirmed_composition() return 1 end
     if code == END then set_cursor(ctx, #ctx.input, false) ctx:refresh_non_confirmed_composition() return 1 end
     if code == REFRESH then ctx:refresh_non_confirmed_composition() return 1 end
-    if focused and (code == PAGE_UP or code == COMMA or code == PAGE_DOWN or code == PERIOD) then
+    -- , . 分给了伸缩时不再翻页（-/= 照常翻）。
+    local page_key = code == PAGE_UP or code == PAGE_DOWN or ((code == COMMA or code == PERIOD) and action ~= "resize")
+    if focused and page_key then
         turn_page(ctx, (code == PAGE_UP or code == COMMA) and -1 or 1)
         return 1
     end
@@ -865,10 +901,16 @@ local function func(key, env)
     end
     local is_digit = (code >= 0x31 and code <= 0x39) or code == SEMICOLON
     local is_cycle = focused and (code == UP or code == DOWN)
-    local is_resize = focused and (code == BRACKET_LEFT or code == BRACKET_RIGHT)
-    if not is_digit and not is_cycle and not is_resize and code ~= LEFT and code ~= RIGHT and code ~= SPACE then return 2 end
+    local is_resize = focused and action == "resize"
+    local is_focus = action == "focus"
+    if not is_digit and not is_cycle and not is_resize and not is_focus and code ~= SPACE then
+        -- 方向键、Tab 输入中都吞掉（没分给动作的也是），不让应用挪光标、插入制表符。
+        -- 没有焦点时 [ ] , . 照常是标点。
+        if class and class ~= "brackets" and class ~= "comma" then return 1 end
+        return 2
+    end
     local tree = ctx:get_property("nova_tree") or ""
-    if tree == "" then return (code == LEFT or code == RIGHT) and 1 or 2 end
+    if tree == "" then return is_focus and 1 or 2 end
     -- 用户翻页或移动高亮后，面板显示的是普通列表，按键归列表。
     local seg = ctx.composition:back()
     if seg.selected_index > 0 then return 2 end
@@ -903,7 +945,7 @@ local function func(key, env)
     end
     if is_resize then
         if focus then
-            if code == BRACKET_LEFT then shrink(env, seg, blocks, focus) else expand(env, seg, blocks, focus) end
+            if step < 0 then shrink(env, seg, blocks, focus) else expand(env, seg, blocks, focus) end
         end
         return 1
     end
@@ -917,7 +959,7 @@ local function func(key, env)
     end
     -- 还没有词块时也吞掉。
     if #blocks == 0 then return 1 end
-    jump_block(ctx, blocks, code == LEFT and -1 or 1)
+    jump_block(ctx, blocks, step)
     return 1
 end
 
