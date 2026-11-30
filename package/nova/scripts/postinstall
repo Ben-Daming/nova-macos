@@ -6,13 +6,14 @@ TARGET="/Library/Input Methods/NovaSquirrel.app"
 BIN="$TARGET/Contents/MacOS/Squirrel"
 login_user=$(/usr/bin/stat -f%Su /dev/console)
 
-"$BIN" --register-input-source
-
 if [ -n "$login_user" ] && [ "$login_user" != "root" ]; then
   uid=$(/usr/bin/id -u "$login_user")
   as_user() { /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$login_user" "$@"; }
+  as_user "$BIN" --register-input-source || true
   as_user "$BIN" --enable-input-source || true
   as_user "$BIN" --select-input-source || true
   as_user /usr/bin/open "$TARGET" || true
+else
+  "$BIN" --register-input-source || true
 fi
 exit 0
