@@ -33,6 +33,8 @@ final class SquirrelInputController: IMKInputController {
   // 全拼时左 Shift 切英文：记录按下时间，判断是短按切换还是配合别的键。
   private var leftShiftTime: Date?
   private var leftShiftUsed = false
+  // 大写锁定开着时单按 Shift 关大写、切中文（设置里打开，NovaCapsShift.swift）。
+  private var capsShiftTap = CapsShiftTap()
 
   // swiftlint:disable:next cyclomatic_complexity
   override func handle(_ event: NSEvent!, client sender: Any!) -> Bool {
@@ -64,6 +66,16 @@ final class SquirrelInputController: IMKInputController {
       if lastModifiers == modifiers {
         handled = true
         break
+      }
+      // 大写锁定开着时单按 Shift：关大写、切中文，这次 Shift 松开不交给 Rime，也不走下面的左 Shift 切英文。
+      // 大写锁定没开或者设置没打开时 capsShiftTap 什么都不做；按下照常往下走，Shift+别的键不受影响。
+      let capsAction = capsShiftTap.flagsChanged(
+        keyCode: event.keyCode, shiftDown: modifiers.contains(.shift),
+        otherModifiers: !modifiers.isDisjoint(with: [.control, .option, .command]),
+        capsOn: modifiers.contains(.capsLock), enabled: NovaOptions.capsShiftToChinese, time: event.timestamp)
+      if capsAction == .capsOffToChinese && NovaCapsLock.turnOff() {
+        capsLockOffToChinese(modifiers)
+        return true
       }
       // 全拼正在输入时，左 Shift 短按切英文要先上屏用户实际打的字母（git 不是 yit）；
       // 右 Shift 仍交给 ascii_composer 的 commit_text，长按超过 500ms 也不切换。
@@ -130,6 +142,7 @@ final class SquirrelInputController: IMKInputController {
       rimeUpdate()
 
     case .keyDown:
+      capsShiftTap.keyDown()
       if leftShiftTime != nil {
         leftShiftUsed = true
       }
@@ -238,6 +251,28 @@ final class SquirrelInputController: IMKInputController {
     for (name, value) in NovaOptions.all where rimeAPI.get_option(session, name) != value {
       rimeAPI.set_option(session, name, value)
     }
+    updateInlineCandidate()
+  }
+
+  // 内嵌候选：面板里设过就按面板（NovaOptions.inlineCandidate），没设过按 style/inline_candidate。
+  private func updateInlineCandidate() {
+    guard let panel = NSApp.squirrelAppDelegate.panel else { return }
+    inlineCandidate = (NovaOptions.inlineCandidate ?? panel.inlineCandidate) && !rimeAPI.get_option(session, "no_inline")
+  }
+
+  // 单按 Shift 关了大写锁定（NovaCapsShift.swift）。Rime 照真的关大写锁定那样收一个 Caps_Lock
+  // （ascii_composer 记着是不是大写锁定切的英文），再明确设成中文。
+  // 系统随后可能再发一个去掉大写锁定的 flagsChanged，lastModifiers 先去掉它，那个事件就当没变化。
+  private func capsLockOffToChinese(_ modifiers: NSEvent.ModifierFlags) {
+    leftShiftTime = nil
+    leftShiftUsed = false
+    var after = modifiers
+    after.remove(.capsLock)
+    lastModifiers = after
+    let rimeModifiers = SquirrelKeycode.osxModifiersToRime(modifiers: after) | kLockMask.rawValue
+    _ = processKey(UInt32(XK_Caps_Lock), modifiers: rimeModifiers)
+    rimeAPI.set_option(session, "ascii_mode", false)
+    rimeUpdate()
   }
 
   override init!(server: IMKServer!, delegate: Any!, client: Any!) {
@@ -254,6 +289,7 @@ final class SquirrelInputController: IMKInputController {
     // print("[DEBUG] deactivateServer: \(sender ?? "nil")")
     leftShiftTime = nil
     leftShiftUsed = false
+    capsShiftTap.reset()
     hidePalettes()
     commitComposition(sender)
     client = nil
@@ -518,7 +554,7 @@ private extension SquirrelInputController {
         // inline preedit
         if let panel = NSApp.squirrelAppDelegate.panel {
           inlinePreedit = (panel.inlinePreedit && !rimeAPI.get_option(session, "no_inline")) || rimeAPI.get_option(session, "inline")
-          inlineCandidate = panel.inlineCandidate && !rimeAPI.get_option(session, "no_inline")
+          updateInlineCandidate()
           // if not inline, embed soft cursor in preedit string
           rimeAPI.set_option(session, "soft_cursor", !inlinePreedit)
         }

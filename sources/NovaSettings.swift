@@ -227,6 +227,8 @@ private struct OptionsTab: View {
         Text("中英切换：单按 Shift。").foregroundColor(.secondary)
         Divider()
         NovaAuxSection()
+        Divider()
+        NovaFrontendSection()
         Spacer()
       }
       .frame(maxWidth: .infinity, alignment: .leading)
