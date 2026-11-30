@@ -19,8 +19,13 @@
 --   p 末尾没打完的音节（声母键，或按前缀猜出来的完整音节码）、
 --   g 切不成音节的字母（原样）、a 大写辅助码（原样）、d 隔音符 '（不占双拼）、
 --   x 整段原样（日期 orq、符号表 ofh 这类编码）。
--- 光标只停在单元之间：←/→ 按音节移动；在中间打字、退格、Delete 改的是光标处的拼音，
--- 前后各一两个单元跟着重切，固定段和树照双拼的改动平移（nova_tree_keys.replace_input）。
+-- 拼音光标可以停在任意字母前后，包括音节中间（shi 的 h、i 前面）：逐个字母移动（默认 ←/→）按拼音字母走，
+-- 按音节跳（默认 Option/Ctrl+←/→）停在单元之间，用哪组键见 nova_hotkeys。双拼光标 nova_cursor 照旧给
+-- 词块树和焦点用：停在音节中间时取这个音节的第二个编码位置，前一个编码字母仍在这个音节里，焦点就是它所在的块。
+-- 拼音位置记在 nova_qp_caret（`拼音位置:双拼光标`），双拼光标被别处改了（Tab、Home、点词块）就不再作数，
+-- 按双拼光标换算，见 raw_cursor_of。面板按它画光标；点拼音字母时面板写 nova_qp_click 再发 F20，见 func。
+-- 在中间打字、退格、Delete 改的是光标处的拼音，前后各一两个单元跟着重切（wobu|shi 退格成 wobusi 再切），
+-- 光标留在改动处；固定段和树照双拼的改动平移（nova_tree_keys.replace_input）。
 -- 输入被别处改了（选打错键的备选、空格上屏前半句）时，没变的头尾单元保留拼音，变了的部分从双拼反推。
 -- 输入里有字母以外的字符（邮箱、网址）或以大写开头（英文）时，这次输入不再管，原样交给 Rime。
 --
@@ -31,6 +36,7 @@
 -- 别的时候照旧是选词键。选自然码时这个处理器什么都不做。
 
 local tree_keys = require("nova_tree_keys")
+local hotkeys = require("nova_hotkeys")
 
 local TABLE_FILE = "nova_quanpin.txt"
 local SP_FILE = "nova_shuangpin.txt"
@@ -87,7 +93,9 @@ local NEIGHBOR = {
     v = "cfgb", b = "vghn", n = "bhjm", m = "njk",
 }
 local WINDOW = 3
-local LEFT, RIGHT, BACKSPACE, DELETE, APOSTROPHE, SEMICOLON = 0xff51, 0xff53, 0xff08, 0xffff, 0x27, 0x3b
+local BACKSPACE, DELETE, APOSTROPHE, SEMICOLON = 0xff08, 0xffff, 0x27, 0x3b
+-- 面板点了拼音字母之后发这个键（F20），和 nova_tree_keys 的 REFRESH 是同一个键。
+local REFRESH = 0xffd1
 -- 双拼的声母键反推拼音声母（没打完的音节从双拼反推时用）。
 local INITIAL_OF = { v = "zh", i = "ch", u = "sh" }
 -- 能单独当简拼的声母，对应的双拼声母键。
@@ -564,6 +572,59 @@ local function spans(units)
     return list
 end
 
+-- 拼音位置 r 对应的双拼光标：在单元边界上时是前面那个单元的双拼末尾；在单元中间时是这个单元的
+-- 第二个编码位置（只有一个编码字母的单元取末尾），前一个编码字母在这个单元里，焦点算这个单元的块。
+local function code_cursor(units, r)
+    local c = 0
+    for _, s in ipairs(spans(units)) do
+        if r >= s[2] then c = s[4]
+        elseif r > s[1] then return math.min(s[3] + 1, s[4])
+        else break end
+    end
+    return c
+end
+
+-- 拼音光标：返回 拼音位置, 有没有焦点, 双拼光标（length 是双拼输入的长度）。
+-- nova_qp_caret 记的双拼光标和 nova_cursor 一样、拼音位置也对得上这个双拼光标时，用它记的拼音位置；
+-- 否则按双拼光标换算：前面那个单元的拼音末尾（音节中间的双拼位置对到音节开头）。
+local function raw_cursor_of(ctx, units, length)
+    local sp = spans(units)
+    local raw_length = #sp > 0 and sp[#sp][2] or 0
+    local cursor = tonumber(ctx:get_property("nova_cursor") or "")
+    if not cursor then return raw_length, false, length end
+    cursor = math.min(math.max(0, cursor), length)
+    local r, c = (ctx:get_property("nova_qp_caret") or ""):match("^(%d+):(%d+)$")
+    r, c = tonumber(r), tonumber(c)
+    if r and c == cursor and r <= raw_length and code_cursor(units, r) == cursor then return r, true, cursor end
+    local raw = 0
+    for _, s in ipairs(sp) do
+        if s[4] <= cursor then raw = s[2] end
+    end
+    return raw, true, cursor
+end
+
+-- 拼音光标移到 r。focused=false 时回到末尾、没有焦点。移动光标时备选回到第一页。
+local function set_raw_cursor(ctx, units, r, focused)
+    if focused then
+        local c = code_cursor(units, r)
+        ctx:set_property("nova_cursor", tostring(c))
+        ctx:set_property("nova_qp_caret", r .. ":" .. c)
+    else
+        ctx:set_property("nova_cursor", "")
+        ctx:set_property("nova_qp_caret", "")
+    end
+    ctx:set_property("nova_alt_page", "")
+end
+
+-- 按音节跳时停的拼音位置：开头和每个单元的末尾。隔音符 ' 前后算一处（停在 ' 前面）。
+local function raw_boundaries(units)
+    local list = { 0 }
+    for i, s in ipairs(spans(units)) do
+        if (units[i].kind ~= "d" or i == #units) and s[2] ~= list[#list] then list[#list + 1] = s[2] end
+    end
+    return list
+end
+
 -- 一个单元的模糊/补全备选，码长和主码相同，nova_sentences 替换后位置不用换算。
 local function unit_alternates(unit, groups)
     local out, seen = {}, {}
@@ -644,6 +705,8 @@ local function publish(env, ctx)
     end
     ctx:set_property("nova_qp_raw", concat(units, "raw"))
     ctx:set_property("nova_qp_map", table.concat(map, ","))
+    local raw_cursor, focused, cursor = raw_cursor_of(ctx, units, #(env.code or ctx.input))
+    ctx:set_property("nova_qp_caret", focused and (raw_cursor .. ":" .. cursor) or "")
     -- 模糊音和未完成音节的补全备选只有全拼有。
     if env.layout ~= "quanpin" then
         ctx:set_property("nova_qp_pend", "")
@@ -694,13 +757,15 @@ local function reset(env, ctx)
         ctx:set_property("nova_qp_raw", "")
         ctx:set_property("nova_qp_map", "")
     end
+    if (ctx:get_property("nova_qp_caret") or "") ~= "" then ctx:set_property("nova_qp_caret", "") end
+    if (ctx:get_property("nova_qp_click") or "") ~= "" then ctx:set_property("nova_qp_click", "") end
     if (ctx:get_property("nova_qp_alt") or "") ~= "" then ctx:set_property("nova_qp_alt", "") end
     if (ctx:get_property("nova_qp_pend") or "") ~= "" then ctx:set_property("nova_qp_pend", "") end
     if (ctx:get_property("nova_qp_fuzzy") or "") ~= "" then ctx:set_property("nova_qp_fuzzy", "") end
 end
 
--- 把 units 换成新单元，按双拼的改动设 ctx.input。cursor 是新的双拼光标（nil 表示末尾、没有焦点）。
-local function apply(env, ctx, units, cursor)
+-- 把 units 换成新单元，按双拼的改动设 ctx.input。raw_cursor 是新的拼音光标（nil 表示末尾、没有焦点）。
+local function apply(env, ctx, units, raw_cursor)
     local raw = concat(units, "raw")
     if env.special[raw] then units = { { raw = raw, code = raw, kind = "x" } } end
     if raw == "" then
@@ -715,8 +780,7 @@ local function apply(env, ctx, units, cursor)
     while q < #old - p and q < #new - p and old:byte(#old - q) == new:byte(#new - q) do q = q + 1 end
     local inserted = new:sub(p + 1, #new - q)
     env.units, env.code = units, new
-    ctx:set_property("nova_cursor", cursor and tostring(cursor) or "")
-    ctx:set_property("nova_alt_page", "")
+    set_raw_cursor(ctx, units, raw_cursor or 0, raw_cursor ~= nil)
     -- 先同步发布输入相关的属性，再改 ctx.input。push_input/pop_input 内部就会触发候选过滤器，
     -- update notifier 要等这一轮处理完才跑。发布晚一步，过滤器就会把待定音节当成完整音节，
     -- 或者用上一键的备选。标记里的输入长度用新编码的长度，而不是还没更新的 ctx.input。
@@ -758,18 +822,8 @@ local function edit(env, ctx, at, removed, text, at_end)
     for i = 1, lo - 1 do new[#new + 1] = units[i] end
     for _, unit in ipairs(tokenize(window, prev, after_abbr, env.layout, env.fuzzy, ctx:get_option("quanpin_partial"), lo == 1)) do new[#new + 1] = unit end
     for i = hi + 1, #units do new[#new + 1] = units[i] end
-    local cursor
-    if not at_end then
-        -- 光标落在改动后那个拼音位置所在单元的末尾。
-        local target, c = at + #text, 0
-        for _, s in ipairs(spans(new)) do
-            if target > s[1] and target <= s[2] then c = s[4] break end
-            if target <= s[1] then break end
-            c = s[4]
-        end
-        cursor = c
-    end
-    apply(env, ctx, new, cursor)
+    -- 光标留在改动处的拼音位置，可以在音节中间。
+    apply(env, ctx, new, not at_end and at + #text or nil)
 end
 
 local function load_special(config)
@@ -811,20 +865,15 @@ local function fini(env)
     env.update:disconnect()
 end
 
--- 双拼光标对到单元边界：光标前一个单元的双拼末尾。
-local function boundaries(units)
-    local list, seen = { 0 }, { [0] = true }
-    for _, s in ipairs(spans(units)) do
-        if not seen[s[4]] then list[#list + 1] = s[4] seen[s[4]] = true end
-    end
-    return list
-end
-
 local function func(key, env)
-    if key:release() or key:alt() or key:super() or key:ctrl() then return 2 end
+    if key:release() or key:super() then return 2 end
     local ctx = env.engine.context
     env.layout = layout_of(ctx)
     if not env.layout or ctx:get_option("ascii_mode") then return 2 end
+    -- 逐个字母移动、按音节跳在这里按拼音处理（键可以带 Alt/Ctrl，见 nova_hotkeys）；别的带 Alt/Ctrl 的键交给后面。
+    local action, step = hotkeys.action(key, ctx)
+    local move = action == "letter" or action == "syllable"
+    if (key:alt() or key:ctrl()) and not move then return 2 end
     if env.layout == "quanpin" then
         local groups = fuzzy_groups(ctx)
         env.fuzzy = next(groups) and groups or nil
@@ -848,15 +897,17 @@ local function func(key, env)
     publish(env, ctx)
     local units = env.units
     local raw_length = #concat(units, "raw")
-    local cursor = tonumber(ctx:get_property("nova_cursor") or "")
-    local focused = cursor ~= nil
-    cursor = cursor and math.min(math.max(0, cursor), #ctx.input) or #ctx.input
-    -- 双拼光标对应的拼音位置：光标所在单元边界前面那个单元的末尾。
-    local raw_cursor = 0
-    for _, s in ipairs(spans(units)) do
-        if s[4] <= cursor then raw_cursor = s[2] end
+    local raw_cursor, focused = raw_cursor_of(ctx, units, #ctx.input)
+    local inside = raw_cursor < raw_length
+    -- 点了面板上的拼音字母：光标移到这个字母后面。
+    if code == REFRESH then
+        local click = tonumber(ctx:get_property("nova_qp_click") or "")
+        if not click then return 2 end
+        ctx:set_property("nova_qp_click", "")
+        set_raw_cursor(ctx, units, math.min(math.max(0, click), raw_length), true)
+        ctx:refresh_non_confirmed_composition()
+        return 1
     end
-    local inside = cursor < #ctx.input
     -- 微软、搜狗的 ing：跟在没打完的音节后面才是拼音。
     if code == SEMICOLON and env.layout ~= "quanpin" and not inside and units[#units] and units[#units].kind == "p"
         and T.sp[env.layout][units[#units].raw .. ";"] then
@@ -881,24 +932,33 @@ local function func(key, env)
         if inside then edit(env, ctx, raw_cursor, 1, "", raw_cursor + 1 >= raw_length) end
         return inside and 1 or 2
     end
-    if (code == LEFT or code == RIGHT) and not key:shift() then
-        local list = boundaries(units)
+    -- 逐个字母移动、按音节跳，规则和 nova_tree_keys 一样：没有焦点时往左从末尾算、往右不动；
+    -- 往右到末尾时焦点留在最后一块，再往右取消焦点。
+    if move then
         local target
-        if code == LEFT then
-            local from = focused and cursor or #ctx.input
-            for i = #list, 1, -1 do if list[i] < from then target = list[i] break end end
-            target = target or 0
-            ctx:set_property("nova_cursor", tostring(target))
+        if step < 0 then
+            local from = focused and raw_cursor or raw_length
+            if action == "letter" then
+                target = math.max(0, from - 1)
+            else
+                local list = raw_boundaries(units)
+                target = 0
+                for i = #list, 1, -1 do if list[i] < from then target = list[i] break end end
+            end
+            set_raw_cursor(ctx, units, target, true)
         else
             if not focused then return 1 end
-            for _, b in ipairs(list) do if b > cursor then target = b break end end
-            if not target or (target >= #ctx.input and not inside) then
-                ctx:set_property("nova_cursor", "")
+            if action == "letter" then
+                target = raw_cursor + 1
             else
-                ctx:set_property("nova_cursor", tostring(target))
+                for _, b in ipairs(raw_boundaries(units)) do if b > raw_cursor then target = b break end end
+            end
+            if not target or target > raw_length or (target == raw_length and not inside) then
+                set_raw_cursor(ctx, units, raw_length, false)
+            else
+                set_raw_cursor(ctx, units, target, true)
             end
         end
-        ctx:set_property("nova_alt_page", "")
         ctx:refresh_non_confirmed_composition()
         return 1
     end

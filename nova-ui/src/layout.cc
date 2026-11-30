@@ -206,8 +206,12 @@ class Layout {
     for (size_t index = 0; index < letters.size(); index++) {
       const double x = rect.MinX() + static_cast<double>(index) * width;
       AddRun(letters[index], NOVA_FONT_LETTER, covered.count(static_cast<int>(index)) ? NOVA_COLOR_PRIMARY : NOVA_COLOR_DIM, x, line);
-      // 光标落在点的字母后面：焦点按光标前一个字母算。
-      AddHit({x, rect.MinY(), width, rect.h}, NOVA_ACTION_CURSOR, nova_ui_code_position(&content, static_cast<int>(index) + 1));
+      // 光标落在点的字母后面：焦点按光标前一个字母算。全拼按拼音字母放光标，可以落在音节中间。
+      if (content.letter_map_count > 0) {
+        AddHit({x, rect.MinY(), width, rect.h}, NOVA_ACTION_LETTER, static_cast<int>(index) + 1);
+      } else {
+        AddHit({x, rect.MinY(), width, rect.h}, NOVA_ACTION_CURSOR, nova_ui_code_position(&content, static_cast<int>(index) + 1));
+      }
     }
     for (int i = 0; i < content.block_count; i++) {
       const NovaUIBlock& block = content.blocks[i];
@@ -217,7 +221,10 @@ class Layout {
       AddBox(boxes_, {x + 1, rect.MaxY() - 5, static_cast<double>(to - from) * width - 2, 2}, 0,
              block.focused ? NOVA_COLOR_FOCUS : nova_ui_block_color(&block));
     }
-    const int cursor_letter = std::min(std::max(nova_ui_letter_position(&content, content.cursor), 0), static_cast<int>(letters.size()));
+    const int cursor_raw = content.has_letter_cursor && content.letter_map_count > 0
+                               ? content.letter_cursor
+                               : nova_ui_letter_position(&content, content.cursor);
+    const int cursor_letter = std::min(std::max(cursor_raw, 0), static_cast<int>(letters.size()));
     const double cursor_x = rect.MinX() + static_cast<double>(cursor_letter) * width;
     AddBox(boxes_, {cursor_x - 1, rect.MinY() + 3, 2, rect.h - 6}, 1, NOVA_COLOR_FOCUS);
     right_ = std::max(right_, rect.MaxX() + s_.chip_padding);

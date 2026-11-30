@@ -201,6 +201,8 @@ private extension NovaPanel {
       }
     case .cursor(let position):
       inputController?.moveCursor(to: position)
+    case .letter(let position):
+      inputController?.moveLetterCursor(to: position)
     }
   }
 

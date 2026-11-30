@@ -188,6 +188,13 @@ final class SquirrelInputController: IMKInputController {
     }
   }
 
+  // 全拼点拼音字母：光标按拼音位置放（可以在音节中间），由 nova_quanpin.lua 收到 F20 时处理。
+  func moveLetterCursor(to letter: Int) {
+    if nova_ui_rime_move_letter_cursor(rimeHandle, session, Int32(letter)) != 0 {
+      rimeUpdate()
+    }
+  }
+
   // 滚轮翻页和 PageUp/PageDown 走同一条路，由 nova_tree_keys.lua 处理：有焦点块时翻它的备选，
   // 否则翻普通候选列表（第一次只打开列表，停在第一页）。
   func turnPage(up: Bool) {
