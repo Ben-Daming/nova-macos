@@ -267,9 +267,9 @@ static std::shared_ptr<Model> g_model;
 static std::atomic<bool> g_loading{false};
 static string g_loaded_from;
 
-// Debug log: <user data dir>/nova_lm/debug.log, written only while nova_lm/debug.on exists, so it
-// can be switched on and off without redeploying. It holds what is typed (committed text, the
-// sentence being composed, every block's share), so it stays off by default. Kept under 4 MB:
+// Debug log: <user data dir>/nova_lm/debug.log. nova_lm/debug.on enables typed text
+// (committed text, the sentence being composed, every block's share) without redeploying;
+// backend warnings are always written. Text logging stays off by default. Kept under 4 MB:
 // the old log moves to debug.log.1.
 static std::mutex g_log_mutex;
 
@@ -282,9 +282,13 @@ static bool log_on() {
   return ::stat((log_dir() + "/debug.on").c_str(), &st) == 0;
 }
 
-static void log_line(const string &line) {
-  if (!log_on()) return;
+static void log_line(const string &line, bool force = false) {
+  if (!force && !log_on()) return;
   std::lock_guard<std::mutex> lock(g_log_mutex);
+  if (force) {
+    std::error_code ec;
+    std::filesystem::create_directories(log_dir(), ec);
+  }
   string path = log_dir() + "/debug.log";
   struct stat st;
   if (::stat(path.c_str(), &st) == 0 && st.st_size > (4 << 20)) ::rename(path.c_str(), (path + ".1").c_str());
@@ -367,7 +371,10 @@ static std::shared_ptr<Model> load_model(const string &model_path, const string 
     m->reading[f[0] + f[1]] = (float)std::log(share);
     if (share < rare_share) m->rare[f[0]] += decode(f[1]);
   }
-  if (!m->lm.load(model_path, threads, cap, backend_dir(), want_ent, true)) return nullptr;
+  if (!m->lm.load(model_path, threads, cap, backend_dir(), want_ent, true, [](const char *message) {
+        LOG(WARNING) << "nova-lm: " << message;
+        log_line(string("WARNING ") + message, true);
+      })) return nullptr;
   const auto &toks = m->lm.tokens();
   for (int i = 0; i < (int)toks.size(); i++) {
     u32string t = decode(toks[i]);
