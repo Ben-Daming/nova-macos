@@ -209,12 +209,14 @@ local function build_mixed(env, raw, units)
         -- 词库里没有的英文（变量名、生词）：从切不成音节的单元起，连着的切不成音节的单元算一个英文词，
         -- 中间夹的一两个字母的音节也算进去（qwerty 里的 er）。
         if not to and not is_clean(units[i]) then
-            local j, bad, odd, total = i, 0, 0, 0
+            local j, bad, odd, corrected, total = i, 0, 0, 0, 0
             while j <= #units do
                 local u = units[j]
                 if not is_clean(u) then
-                    bad, total = bad + 1, total + 1
-                    if u.kind == "g" or u.kind == "p" or u.syl ~= nil then odd = odd + 1 end
+                    total = total + 1
+                    if u.kind == "s" then corrected = corrected + 1
+                    else bad = bad + 1 end
+                    if u.kind == "g" or u.kind == "p" then odd = odd + 1 end
                     j = j + 1
                 elseif #u.raw <= 2 and j < #units and not is_clean(units[j + 1]) then
                     total = total + 1
@@ -224,7 +226,11 @@ local function build_mixed(env, raw, units)
                 end
             end
             j = j - 1
-            if spans[j].r1 - spans[i].r0 >= 4 and (odd >= 1 or bad >= 4) and bad * 2 >= total then
+            -- 纠错/模糊音已经是中文音节，不能单独作为 OOV 的证据。变量名里也可能有纠错
+            -- 单元（vllm 的 vl）；至少还有两个未解出的单元时才把它算进英文。
+            local foreign = odd >= 1 or bad >= 4 or (corrected > 0 and bad >= 2)
+            if spans[j].r1 - spans[i].r0 >= 4 and foreign and bad * 2 >= total
+                and (corrected == 0 or bad >= 2) then
                 to, word = j, raw:sub(spans[i].r0 + 1, spans[j].r1)
             end
         end
@@ -327,7 +333,8 @@ end
 
 -- 全拼的首选该不该换成英文：返回换成的文字，不换返回 nil。
 local function quanpin_pick(env, word, tree)
-    local ok, units = pcall(quanpin._tokenize, word, "", false, "quanpin")
+    local groups = quanpin._groups(env.engine.context)
+    local ok, units = pcall(quanpin._tokenize, word, "", false, "quanpin", next(groups) and groups or nil)
     if not ok or not units or #units == 0 then return nil end
     if all_clean(units, 1, #units) then
         -- 整串是英文词、也切得成音节时，看中文是不是一个字一个字凑出来的：树里每块是一个词，
@@ -342,7 +349,7 @@ local function quanpin_pick(env, word, tree)
     local jian, odd = 0, 0
     for _, u in ipairs(units) do
         if u.kind == "j" then jian = jian + 1
-        elseif not is_clean(u) then odd = odd + 1 end
+        elseif u.kind ~= "s" then odd = odd + 1 end
     end
     -- 还在打一个英文词。只有一个中文词（zgr 是「中国人」）时，三个字母的不换，免得抢了简拼。
     local prefix = prefixes[word] and (odd > 0 or jian >= 2)
