@@ -1,0 +1,128 @@
+diff --git a/src/rime/composition.cc b/src/rime/composition.cc
+index 63820ff..2a0ec6a 100644
+--- a/src/rime/composition.cc
++++ b/src/rime/composition.cc
+@@ -24,6 +24,18 @@ bool Composition::HasFinishedComposition() const {
+ Preedit Composition::GetPreedit(const string& full_input,
+                                 size_t caret_pos,
+                                 const string& caret) const {
++  return GetPreedit(full_input, caret_pos, caret, nullptr);
++}
++
++Preedit Composition::GetPreedit(
++    const string& full_input,
++    size_t caret_pos,
++    const string& caret,
++    const std::function<string(size_t, size_t)>& raw_span) const {
++  // Nova：没转换的输入经 raw_span 换成要显示的原文（全拼、别家双拼的内部编码换回打的字母）。
++  auto span = [&](const string& in, size_t s, size_t e) {
++    return raw_span ? raw_span(s, e) : in.substr(s, e - s);
++  };
+   Preedit preedit;
+   preedit.caret_pos = string::npos;
+   size_t start = 0;
+@@ -41,7 +53,7 @@ Preedit Composition::GetPreedit(const string& full_input,
+       } else {  // raw input
+         end = at(i).end;
+         if (!at(i).HasTag("phony")) {
+-          preedit.text += input_.substr(start, end - start);
++          preedit.text += span(input_, start, end);
+         }
+       }
+     } else {  // highlighted
+@@ -64,7 +76,7 @@ Preedit Composition::GetPreedit(const string& full_input,
+         }
+       } else {
+         end = at(i).end;
+-        preedit.text += input_.substr(start, end - start);
++        preedit.text += span(input_, start, end);
+       }
+       if (preedit.sel_end == string::npos) {
+         preedit.sel_end = preedit.text.length();
+@@ -72,14 +84,14 @@ Preedit Composition::GetPreedit(const string& full_input,
+     }
+   }
+   if (end < input_.length()) {
+-    preedit.text += input_.substr(end);
++    preedit.text += span(input_, end, input_.length());
+     end = input_.length();
+   }
+   if (preedit.caret_pos == string::npos) {
+     preedit.caret_pos = preedit.text.length();
+   }
+   if (end < full_input.length()) {
+-    preedit.text += full_input.substr(end);
++    preedit.text += span(full_input, end, full_input.length());
+   }
+   // insert soft cursor and prompt string.
+   auto prompt = caret + GetPrompt();
+diff --git a/src/rime/composition.h b/src/rime/composition.h
+index 428f19e..969cfbf 100644
+--- a/src/rime/composition.h
++++ b/src/rime/composition.h
+@@ -7,6 +7,7 @@
+ #ifndef RIME_COMPOSITION_H_
+ #define RIME_COMPOSITION_H_
+ 
++#include <functional>
+ #include <rime/segmentation.h>
+ 
+ namespace rime {
+@@ -26,6 +27,12 @@ class Composition : public Segmentation {
+   Preedit GetPreedit(const string& full_input,
+                      size_t caret_pos,
+                      const string& caret) const;
++  // Nova：raw_span(start, end) 给出输入 [start, end) 要显示的原文，
++  // 空函数时照旧用输入本身。见 Context::GetPreedit。
++  Preedit GetPreedit(const string& full_input,
++                     size_t caret_pos,
++                     const string& caret,
++                     const std::function<string(size_t, size_t)>& raw_span) const;
+   string GetPrompt() const;
+   string GetCommitText() const;
+   string GetScriptText(bool keep_selection = true) const;
+diff --git a/src/rime/context.cc b/src/rime/context.cc
+index ec840a3..77713d8 100644
+--- a/src/rime/context.cc
++++ b/src/rime/context.cc
+@@ -41,8 +41,39 @@ string Context::GetSoftCursor() const {
+   return get_option("soft_cursor") ? kCaretSymbol : string();
+ }
+ 
++// Nova：全拼、别家双拼的输入是自然码内部编码（全拼 xing 是 xy，见 nova_quanpin.lua）。
++// nova_quanpin 发布 nova_qp_raw（打的字母）和 nova_qp_map（输入每个位置 0..#输入
++// 对应的打的字母位置，逗号分隔）。有这两个属性时，preedit 里没转换的输入按它换回打的字母，
++// 面板和应用内嵌显示都看不到内部编码（nova-windows#9）。候选自己的 preedit 由
++// lua/nova_raw_preedit.lua 换。自然码下两个属性为空，行为和原版一样。
+ Preedit Context::GetPreedit() const {
+-  return composition_.GetPreedit(input_, caret_pos_, GetSoftCursor());
++  const string raw = get_property("nova_qp_raw");
++  const string map_text = get_property("nova_qp_map");
++  if (raw.empty() || map_text.empty())
++    return composition_.GetPreedit(input_, caret_pos_, GetSoftCursor());
++  vector<size_t> map;
++  size_t from = 0;
++  while (from <= map_text.size()) {
++    size_t comma = map_text.find(',', from);
++    if (comma == string::npos)
++      comma = map_text.size();
++    try {
++      map.push_back(std::stoul(map_text.substr(from, comma - from)));
++    } catch (...) {
++      map.clear();
++      break;
++    }
++    from = comma + 1;
++  }
++  if (map.size() != input_.size() + 1)
++    return composition_.GetPreedit(input_, caret_pos_, GetSoftCursor());
++  auto raw_span = [&](size_t s, size_t e) -> string {
++    if (s > e || e >= map.size() || map[s] > map[e] || map[e] > raw.size())
++      return input_.substr(std::min(s, input_.size()),
++                           e > s ? e - s : 0);
++    return raw.substr(map[s], map[e] - map[s]);
++  };
++  return composition_.GetPreedit(input_, caret_pos_, GetSoftCursor(), raw_span);
+ }
+ 
+ bool Context::IsComposing() const {

@@ -905,6 +905,6 @@ local function func(key, env)
     return 2
 end
 
--- _tokenize / _load / _alternates 只给离线测试用。
+-- _tokenize / _alternates 只给离线测试用；_load 还给 nova_english 查音节表。
 return { init = init, func = func, fini = fini, _tokenize = tokenize, _load = load_table,
          _alternates = unit_alternates, _groups = fuzzy_groups }

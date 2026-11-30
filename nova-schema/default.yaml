@@ -24,6 +24,7 @@ switcher:
     - fuzzy_nl
     - fuzzy_fh
     - fuzzy_rl
+    - english
     - full_shape
     - ascii_punct
     - simplification

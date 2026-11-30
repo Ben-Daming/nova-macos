@@ -1,11 +1,13 @@
 #!/bin/bash
-# 构建 Release 版，产物在 build-release/。需要 lib/ 和 bin/ 里已有 librime，见 INSTALL.md。
+# 构建 Release 版，产物在 build-release/。librime 由 scripts/build-librime.sh 带补丁编译；bin/ 里的 rime_deployer 等仍需按 INSTALL.md 准备。
 #
 # 构建后用 Developer ID 证书重新签名，并开启 Hardened Runtime。
 # 证书用 NOVA_SIGN_IDENTITY 指定；不指定时取钥匙串里第一张 "Developer ID Application" 证书。
 # 一张都没有就退回 ad-hoc 签名：能用，但系统把 Nova 当作来历不明的程序。
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# librime 带 Nova 补丁，每次构建前确认补丁在、库是新编的（增量编译，几秒）
+scripts/build-librime.sh
 xcodebuild -project Squirrel.xcodeproj -scheme Squirrel -configuration Release \
   -derivedDataPath build-release CODE_SIGN_IDENTITY=- CODE_SIGNING_REQUIRED=NO build
 
@@ -24,12 +26,14 @@ done
 scripts/fetch-model.sh
 LM="${NOVA_LM_DIR:-nova-lm/model}"
 (cd "$SS" && rm -rf build bopomofo* cangjie5* luna_* pinyin.yaml stroke* terra_* zhuyin.yaml essay.txt ./*.gram \
-  installation.yaml user.yaml lua nova_lm nova_aux nova_themes)
+  installation.yaml user.yaml lua nova_lm nova_aux nova_themes en_dicts nova_english.txt)
 cp nova-schema/nova.schema.yaml nova-schema/default.yaml nova-schema/symbols.yaml nova-schema/symbols.custom.yaml \
   nova-schema/nova_lexicon.txt nova-schema/nova_quanpin.txt nova-schema/nova_shuangpin.txt nova-schema/nova_rare.txt \
   "$DICT/nova_wx.dict.yaml" "$DICT/nova_wx_jp.dict.yaml" "$SS/"
-mkdir -p "$SS/lua" "$SS/nova_lm" "$SS/nova_aux" "$SS/nova_themes"
+mkdir -p "$SS/lua" "$SS/nova_lm" "$SS/nova_aux" "$SS/nova_themes" "$SS/en_dicts"
 cp nova-schema/lua/*.lua "$SS/lua/"
+# 中英混输的英文词库（rime-ice 的 en.dict.yaml、en_ext.dict.yaml）：lua/nova_english.lua 直接读文本，不编译。
+cp nova-schema/en_dicts/*.dict.yaml "$SS/en_dicts/"
 # 自带主题（sources/NovaTheme.swift 读）。Windows 安装包带的是同一份。
 cp nova-ui/themes/*.yaml "$SS/nova_themes/"
 # 换辅助码用的数据（sources/NovaAuxGen.swift 读）：词条表用 xz 压缩（39 MB → 11 MB），

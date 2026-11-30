@@ -1533,6 +1533,9 @@ local function func(input, env)
     local first = true
     local pinned = false
     for cand in input:iter() do
+        -- nova_english_tr 出的英文候选只是占位，让菜单不空（菜单空时过滤器不运行）；
+        -- 排在哪里由后面的 nova_english 定，这里跳过，不让它当首选出树。
+        if cand.type == "english" then goto continue end
         local shown = cand
         -- 自定义短语（nova_phrases）排在第一位时不出树：面板显示普通列表，短语后面是拼音的候选。
         if first and cand.type == "nova_phrase" then tokens = nil end
@@ -1616,6 +1619,7 @@ local function func(input, env)
                 end
             end
         end
+        ::continue::
     end
 end
 

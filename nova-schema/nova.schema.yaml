@@ -38,11 +38,17 @@ switches:
     states: [关, 开]
   - name: fuzzy_rl
     states: [关, 开]
+  # 中英混输：整串是一个英文词时出英文候选（lua/nova_english.lua）。默认开。
+  - name: english
+    states: [关, 开]
+    reset: 1
 
 engine:
   processors:
     - ascii_composer
-    # 全拼打成邮箱、网址时把内部编码换回打的字母，要在 recognizer 之前。
+    # 输入中按小键盘的键换成主键盘同一个键，要在 nova_raw_keys 之前（小键盘 . 也要能打网址）。
+    - lua_processor@*nova_keypad
+    # 全拼、别家双拼打成邮箱、网址，或没有候选时按标点，上屏打的字母而不是内部编码，要在 recognizer 之前。
     - lua_processor@*nova_raw_keys
     - recognizer
     - key_binder
@@ -66,11 +72,17 @@ engine:
     - script_translator
     # 日期时间（orq、osj、oxq）、符号表（ofh、osx）和自定义短语（用户目录下的 nova_phrases.txt）。
     - lua_translator@*nova_phrases
+    # 中英混输：整串是一个英文词时出这个词，见 lua/nova_english.lua。
+    - lua_translator@*nova_english_tr
   filters:
     - lua_filter@*nova_sentences
     # 用 GPT-2 决定哪些块标橙、第一备选是什么，见 nova-lm/nova_lm.cc。插件或模型缺失时原样放行。
     - nova_lm_filter
+    # 中英混输：中文解得不好时英文当首选，不然排第 2 位。要在 GPT-2 之后，看的是最终的首选。
+    - lua_filter@*nova_english
     - uniquifier
+    # 全拼、别家双拼时把候选的 preedit 换回打的字母（nova-windows#9），要在最后。
+    - lua_filter@*nova_raw_preedit
 
 speller:
   alphabet: abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ

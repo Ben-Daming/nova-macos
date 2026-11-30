@@ -31,6 +31,7 @@ enum NovaOptions {
   static let toggles: [(id: String, name: String)] = [
     ("full_shape", "全角字符"),
     ("ascii_punct", "中文状态下用英文标点"),
+    ("english", "中英混输：打英文单词出英文（github、readme）"),
     ("quanpin_partial", "全拼补全：没打完也出候选"),
     ("fuzzy_zcs", "模糊音：平翘舌（zh/z、ch/c、sh/s）"),
     ("fuzzy_nasal", "模糊音：前后鼻音（an/ang、en/eng、in/ing、ian/iang、uan/uang）"),
@@ -55,8 +56,13 @@ enum NovaOptions {
 
   static var layoutChosen: Bool { UserDefaults.standard.bool(forKey: chosenKey) }
 
+  // 没设过时默认开的开关。其余没设过就是关。
+  private static let defaultOn: Set<String> = ["english"]
+
   static func toggle(_ id: String) -> Bool {
-    UserDefaults.standard.bool(forKey: "NovaOption.\(id)")
+    let key = "NovaOption.\(id)"
+    guard UserDefaults.standard.object(forKey: key) != nil else { return defaultOn.contains(id) }
+    return UserDefaults.standard.bool(forKey: key)
   }
 
   static func setToggle(_ id: String, _ value: Bool) {

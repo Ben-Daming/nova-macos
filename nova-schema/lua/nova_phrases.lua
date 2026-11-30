@@ -12,6 +12,8 @@
 -- 不会和打字冲突；类别名以 o、u 开头的（/oe、/ue 这几组拉丁字母）和数字的（/1）因此没有 o 的入口。
 -- orq、osj、oxq 先出日期时间，后面接 /rq、/sj、/xq 的符号。obq 先出 emoji，见 EMOJI。
 
+local english = require("nova_english")
+
 local PHRASE_FILE = "nova_phrases.txt"
 local CHECK_SECONDS = 2
 local WEEKDAYS = { "日", "一", "二", "三", "四", "五", "六" }
@@ -144,7 +146,11 @@ local function func(input, seg, env)
     end
     if not seg:has_tag("abc") then return end
     load_phrases(env)
-    for _, texts in ipairs({ env.phrases[input] or {}, env.symbols[input] or {} }) do
+    local symbols = env.symbols[input] or {}
+    -- 中英混输开着时，ok、on、of 这类英文词不出单字母符号表（ok 是 /k 的 ḱ ǩ…），让英文当首选。
+    -- 这些符号仍可以用 /k 打出来。
+    if #input == 2 and env.engine.context:get_option("english") and english.has(input) then symbols = {} end
+    for _, texts in ipairs({ env.phrases[input] or {}, symbols }) do
         for _, text in ipairs(texts) do
             local cand = Candidate("nova_phrase", seg.start, seg._end, text, "")
             -- 排在拼音整句前面：候选先比覆盖的长度，再比 quality。

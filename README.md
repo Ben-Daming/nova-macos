@@ -15,6 +15,7 @@
 - **跟得上手**：每按一个键约 4 毫秒（Apple 芯片 Mac）。
 - **打法齐全**：全拼，以及自然码、小鹤、微软、搜狗四种双拼。
 - **全拼更宽容（可选）**：打开「全拼补全」后，没打完韵母也出候选（`muq` → 目前）；支持平翘舌、前后鼻音、n/l、f/h、r/l 模糊音。
+- **中英混输**（全拼）：打的字母切不成完整的拼音音节时，按英文处理。整串是英文单词（`wifi`、`because`、`python`）直接出英文，空格上屏；一句中文里夹的英文（`woyongpythonxiedaima` → 我用python写代码）原样保留。字母本身就是拼音时（`make` → 马克、`you` → 有），中文照旧当首选，英文排在候选第 2 位。双拼（自然码、小鹤等）只在中文没有候选时出英文。
 
 **成绩**（详见[测试结果](#测试结果)）：在新闻、对话、小说、网页等 26 个领域的 6486 句里，Nova 逐键打出的整句有 80.6% 一字不差，国内一款知名开源输入法是 61.0%。在另外两款国内知名开源输入法各自公开的测试集上，Nova 的成绩也是最高的。
 
@@ -146,6 +147,7 @@ sudo rm -rf "/Library/Input Methods/NovaSquirrel.app"
 - 打法
 - 全角字符
 - 中文状态下用英文标点
+- 中英混输（打英文单词出英文，默认开）
 - 全拼补全（没打完的音节也出候选，默认关）
 - 模糊音（平翘舌、前后鼻音、n/l、f/h、r/l，只对全拼生效，默认关）
 
@@ -285,7 +287,7 @@ scripts/package-nova.sh              # 打 .pkg；设了 NOVA_NOTARY_PROFILE 时
 ## 限制
 
 - 只支持 Apple 芯片的 Mac。
-- 不支持中英混输。打英文要先按 Shift 切换，或者以大写字母开头。
+- 中英混输只在全拼下认句中英文。本身就能拼成拼音的英文词（`make`、`denver`）按中文处理；双拼下英文只在中文没有候选时出。打不出来时可以先按 Shift 切换，或者以大写字母开头。两个字母的词只收了少数常用的（`ok`、`id`、`ai` 这类）。
 - 每个词最多 36 个备选。正确的词不在里面时，只能改字母重打。
 - 没选过的词会随后面的字改写；想让某个词定下来，按数字选它一下。
 
@@ -297,6 +299,7 @@ scripts/package-nova.sh              # 打 .pkg；设了 NOVA_NOTARY_PROFILE 时
 - [ggml](https://github.com/ggml-org/ggml)（MIT）：在本机运行模型。
 - [jieba](https://github.com/fxsjy/jieba)（MIT）：分词词表。
 - [魔然](https://github.com/rimeinn/rime-moran)：`default.yaml` 的底子。
-- [雾凇拼音](https://github.com/iDvel/rime-ice)：搜狗双拼的键位规则。
+- [雾凇拼音](https://github.com/iDvel/rime-ice)（GPL-3.0）：搜狗双拼的键位规则；中英混输的英文词库（`en_dicts/`）。
+- [nova-windows#11](https://github.com/nova-ime/nova-windows/issues/11) 的调优包作者：中英混输「看字母能不能切成完整拼音」的判断方法和句中英文的拆分。
 
 许可证：[GPL-3.0](LICENSE.txt)。

@@ -18,7 +18,7 @@
 -- Shift+Delete 或 Control+Delete（Control+K 经 key_binder 变成前者）：把焦点块的词从用户词库里删掉，
 -- 没有焦点时删最后一块，见 delete_word。
 -- 用 [ ] 定过的边界上屏时记下来，下次同一串编码直接按它切，见 learn_bounds。
--- ] 并出来的词上屏时先记一次（nova_words.txt，不影响排序），第二次才写进用户词库，见 learn_words。
+-- 选过字或 ] 并过的块上屏时连同邻块写进用户词库，下次直接出，见 learn_words。
 
 local bounds = require("nova_bounds")
 local words = require("nova_words")
@@ -309,40 +309,69 @@ local function write_word(env, code, text)
     return true
 end
 
-local PROMOTE_AT = 2  -- 同一个词并出来上屏几次，才写进用户词库
+local LEARN_MAX = 6  -- 一次最多记几个音节，和 nova_words 的 MAX_SYLLABLES 一致
 
--- 上屏时给 ] 并出来的词记次数，见 nova_words。和 learn_bounds 一样，上屏的文字和树对不上时什么都不记。
--- 到 PROMOTE_AT 次就写进用户词库、从 nova_words.txt 删掉；写不进去则留着。
+-- blocks[i..j] 连成一段：{ code, text }。有改错块、简拼（block_code 返回空）、字数和音节数对不上时返回 nil。
+local function joined(input, blocks, i, j)
+    local parts = {}
+    for k = i, j do
+        if blocks[k].typo then return nil end
+        parts[#parts + 1] = blocks[k].text
+    end
+    local code = block_code(input, { from = blocks[i].from, to = blocks[j].to })
+    local text = table.concat(parts)
+    local count = #code / 2
+    if count < 1 or count > LEARN_MAX or utf8.len(text) ~= count then return nil end
+    return { code = code, text = text }
+end
+
+-- 上屏时记住用户改过的块，下次同样的编码直接出（nova-windows#10）。改过的块是在树里选过字、打过辅助码
+-- 或 ] 并出来的块，连着的几块算一段。
+-- 1. 这段带上右边紧挨的一块（没有右边就带左边）记成学到的边界（nova_bounds）：选了「震惊」以后，后面重新
+--    解出的「瘫坐」是跟着改对的，下次 vfjytjzo 直接切成 震惊|瘫坐、标成冻结，nova_lm_filter 不再改。
+--    只进用户词库不够，GPT-2 会把整句重挑回去（真惊叹作）。两块合起来不到 3 个音节不记，见 nova_bounds。
+--    没有邻块（] 并成了整句的一块）时从中间拆成两半记。
+-- 2. 这段本身（2 个音节起）写进用户词库，别的句子里也能用上。邻块不进用户词库：选一个字带上旁边的字
+--    凑出来的常常不是词（数 + 吉）。以前 ] 并出来的词要上屏两次才记，现在一次就记，从 nova_words.txt 删掉。
+-- 和 learn_bounds 一样，上屏的文字和树对不上时什么都不记。
 function learn_words(env, ctx, text)
-    local merged = merged_ranges(ctx)
-    if #merged == 0 then return end
     local seg = ctx.composition:back()
     if not seg then return end
-    local parts, found = {}, {}
+    local parts = {}
     local blocks = parse_tree(ctx:get_property("nova_tree") or "")
-    for _, block in ipairs(blocks) do
-        parts[#parts + 1] = block.text
-        found[block.from .. ":" .. block.to] = block
-    end
+    for _, block in ipairs(blocks) do parts[#parts + 1] = block.text end
     local shown = table.concat(parts)
     if shown == "" or text:sub(-#shown) ~= shown then return end
     local input = ctx.input:sub(seg._start + 1, seg._end)
-    local done = {}
-    for _, range in ipairs(merged) do
-        local block = found[range[1] .. ":" .. range[2]]
-        if block and block.chosen and not block.typo then
-            local code = block_code(input, block)
-            local count = #code / 2
-            if count >= 2 and count <= 6 and utf8.len(block.text) == count and not done[code .. block.text] then
-                done[code .. block.text] = true
-                if words.bump(code, block.text) >= PROMOTE_AT then
-                    if write_word(env, code, block.text) then
-                        words.remove(code, block.text)
-                    else
-                        log.error("nova_tree_keys: 取不到辅助码，词没写进用户词库：" .. code .. " " .. block.text)
-                    end
+    local done, i = {}, 1
+    while i <= #blocks do
+        if blocks[i].chosen then
+            local j = i
+            while j < #blocks and blocks[j + 1].chosen do j = j + 1 end
+            local run, left, right = joined(input, blocks, i, j), nil, nil
+            if run and j < #blocks then
+                left, right = run, joined(input, blocks, j + 1, j + 1)
+            elseif run and i > 1 then
+                left, right = joined(input, blocks, i - 1, i - 1), run
+            end
+            if run and not (left and right) and #run.code >= 6 then
+                local half = #run.code // 4
+                local cut = utf8.offset(run.text, half + 1)
+                left = { code = run.code:sub(1, half * 2), text = run.text:sub(1, cut - 1) }
+                right = { code = run.code:sub(half * 2 + 1), text = run.text:sub(cut) }
+            end
+            if left and right then bounds.put(left.code, left.text, right.code, right.text) end
+            if run and #run.code >= 4 and not done[run.code .. run.text] then
+                done[run.code .. run.text] = true
+                if write_word(env, run.code, run.text) then
+                    words.remove(run.code, run.text)
+                else
+                    log.error("nova_tree_keys: 取不到辅助码，词没写进用户词库：" .. run.code .. " " .. run.text)
                 end
             end
+            i = j + 1
+        else
+            i = i + 1
         end
     end
 end
