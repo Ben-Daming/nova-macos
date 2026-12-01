@@ -192,6 +192,14 @@ final class SquirrelApplicationDelegate: NSObject, NSApplicationDelegate, UNUser
     notifCenter.addObserver(self, selector: #selector(screenUnlocked(_:)),
                             name: .init("com.apple.screenIsUnlocked"),
                             object: nil, suspensionBehavior: .deliverImmediately)
+    // Squirrel --quit 发来的退出请求，见 Main.swift。
+    notifCenter.addObserver(self, selector: #selector(quitRequested(_:)),
+                            name: .init("NovaSquirrelQuitNotification"),
+                            object: nil, suspensionBehavior: .deliverImmediately)
+  }
+
+  @objc func quitRequested(_: Notification) {
+    DispatchQueue.main.async { NSApp.terminate(nil) }
   }
 
   @objc func inputSourceChanged(_: Notification) {

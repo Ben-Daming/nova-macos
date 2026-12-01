@@ -36,6 +36,10 @@ struct SquirrelApp {
           let bundleId = Bundle.main.bundleIdentifier!
           let runningSquirrels = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
           runningSquirrels.forEach { $0.terminate() }
+          // 系统按输入法拉起的进程不在 LaunchServices 的应用列表里，上面通常找不到它。
+          // 再发一条通知，让正在运行的 Nova 自己退出（会先保存用户词库）。
+          DistributedNotificationCenter.default().postNotificationName(.init("NovaSquirrelQuitNotification"), object: nil,
+                                                                       userInfo: nil, deliverImmediately: true)
           return true
 #if DEBUG
         case "--tree-preview":

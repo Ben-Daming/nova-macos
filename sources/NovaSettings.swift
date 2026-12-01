@@ -70,7 +70,7 @@ enum NovaOptions {
     NotificationCenter.default.post(name: changed, object: nil)
   }
 
-  // 输入中改错的按键：每个动作从几组键里选一组，存在 NovaHotkey.<动作>，设给 Rime 的是 kb_<动作>_<预设>，
+  // 候选里的光标移动：每个动作从几组键里选一组，存在 NovaHotkey.<动作>，设给 Rime 的是 kb_<动作>_<预设>，
   // 见 lua/nova_hotkeys.lua。不提供 Control+←/→：macOS 用它切桌面。
   struct HotkeyAction {
     let id: String
@@ -82,17 +82,17 @@ enum NovaOptions {
   }
 
   static let hotkeyActions: [HotkeyAction] = [
-    HotkeyAction(id: "letter", name: "光标逐个字母移动",
+    HotkeyAction(id: "letter", name: "移一个字母",
                  presets: [("plain", "← →"), ("alt", "⌥← ⌥→"), ("shift", "⇧← ⇧→")],
                  fallback: "plain", rimePresets: ["plain", "alt", "ctrl", "shift"]),
-    HotkeyAction(id: "syllable", name: "光标按音节跳",
+    HotkeyAction(id: "syllable", name: "移一个音节",
                  presets: [("plain", "← →"), ("alt", "⌥← ⌥→"), ("shift", "⇧← ⇧→")],
                  fallback: "alt", rimePresets: ["plain", "alt", "ctrl", "shift"]),
-    HotkeyAction(id: "focus", name: "换焦点词（往后、往前）",
+    HotkeyAction(id: "focus", name: "移到后一个 / 前一个词",
                  presets: [("tab", "Tab ⇧Tab"), ("plain", "→ ←"), ("alt", "⌥→ ⌥←"), ("shift", "⇧→ ⇧←")],
                  fallback: "tab", rimePresets: ["tab", "shift", "alt", "ctrl", "plain"]),
-    HotkeyAction(id: "resize", name: "焦点词让出、并进一个字",
-                 presets: [("brackets", "[ ]"), ("comma", ", .（不再用 , . 翻页）")],
+    HotkeyAction(id: "resize", name: "候选列中词组切分调整",
+                 presets: [("brackets", "[ ]"), ("comma", ", .（这时 , . 不翻页）")],
                  fallback: "brackets", rimePresets: ["brackets", "comma", "shift"])
   ]
 
@@ -237,40 +237,73 @@ private struct OptionsTab: View {
   }
 }
 
-// 输入中改错的按键：每个动作一个下拉菜单。两个动作不能用同一组键，被占着的选项变灰，
-// 选了也不生效并提示（菜单里的变灰在有的系统版本上不起作用）。
+// 候选里的光标移动：每个动作一个下拉菜单。两个动作不能用同一组键，被占着的选项变灰，
+// 选了也不生效并提示。
 private struct NovaHotkeySection: View {
   @State private var chosen = Dictionary(uniqueKeysWithValues: NovaOptions.hotkeyActions.map { ($0.id, NovaOptions.hotkey($0.id)) })
   @State private var warning = ""
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Text("输入中改错的按键").font(.headline)
+      Text("候选里的光标移动").font(.headline)
       ForEach(NovaOptions.hotkeyActions, id: \.id) { action in
         HStack {
           Text(action.name).frame(width: 190, alignment: .leading)
-          Picker("", selection: Binding(
-            get: { chosen[action.id] ?? action.fallback },
-            set: { preset in
-              if let other = NovaOptions.setHotkey(action.id, preset) {
-                warning = "「\(NovaOptions.hotkeyName(action.id, preset))」已经用于「\(other)」，先给那一项换一组键。"
-              } else {
-                warning = ""
-              }
-              chosen[action.id] = NovaOptions.hotkey(action.id)
-            })) {
-            ForEach(action.presets, id: \.id) { preset in
-              Text(preset.name).tag(preset.id)
-                .disabled(NovaOptions.hotkeyActions.contains { $0.id != action.id && chosen[$0.id] == preset.id })
+          NovaPopUp(items: action.presets.map { preset in
+            (preset.id, preset.name,
+             !NovaOptions.hotkeyActions.contains { $0.id != action.id && chosen[$0.id] == preset.id })
+          }, selection: chosen[action.id] ?? action.fallback) { preset in
+            if let other = NovaOptions.setHotkey(action.id, preset) {
+              warning = "「\(NovaOptions.hotkeyName(action.id, preset))」已经用于「\(other)」，先给那一项换一组键。"
+            } else {
+              warning = ""
             }
+            chosen[action.id] = NovaOptions.hotkey(action.id)
           }
-          .labelsHidden()
-          .frame(width: 200)
+          .frame(width: 220)
         }
       }
       if !warning.isEmpty { Text(warning).foregroundColor(.orange) }
-      Text("全拼和双拼都按字母移动光标；在音节中间打字、退格会按新的拼音重新切分。")
+      Text("光标停在拼音中间时，删字母、补字母都会按新拼音重新出字。")
         .foregroundColor(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+  }
+}
+
+// 定宽下拉菜单。SwiftUI 的 Picker 按最长的选项定宽，几行对不齐，所以用 NSPopUpButton。
+// items 是 (id, 显示名, 可选)，被别的动作占着的项变灰。
+private struct NovaPopUp: NSViewRepresentable {
+  let items: [(id: String, name: String, enabled: Bool)]
+  let selection: String
+  let onChange: (String) -> Void
+
+  func makeNSView(context: Context) -> NSPopUpButton {
+    let button = NSPopUpButton(frame: .zero, pullsDown: false)
+    button.autoenablesItems = false
+    button.target = context.coordinator
+    button.action = #selector(Coordinator.changed(_:))
+    return button
+  }
+
+  func updateNSView(_ button: NSPopUpButton, context: Context) {
+    context.coordinator.parent = self
+    button.removeAllItems()
+    for item in items {
+      button.addItem(withTitle: item.name)
+      button.lastItem?.representedObject = item.id
+      button.lastItem?.isEnabled = item.enabled || item.id == selection
+    }
+    if let index = items.firstIndex(where: { $0.id == selection }) { button.selectItem(at: index) }
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+  final class Coordinator: NSObject {
+    var parent: NovaPopUp
+    init(_ parent: NovaPopUp) { self.parent = parent }
+    @objc func changed(_ button: NSPopUpButton) {
+      guard let id = button.selectedItem?.representedObject as? String else { return }
+      parent.onChange(id)
     }
   }
 }
