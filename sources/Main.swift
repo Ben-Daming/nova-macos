@@ -73,6 +73,9 @@ struct SquirrelApp {
         case "--register-input-source", "--install":
           installer.register()
           return true
+        case "--finish-install":
+          installer.finishInstall()
+          return true
         case "--enable-input-source":
           if args.count > 2 {
             let modes = args[2...].map { SquirrelInstaller.InputMode(rawValue: $0) }.compactMap { $0 }
@@ -193,5 +196,6 @@ Install Squirrel:
   --enable-input-source [source id...]  input source list optional
   --disable-input-source [source id...] input source list optional
   --select-input-source [source id]     input source optional
+  --finish-install                      re-register after the installer exits (run by postinstall)
 """
 }

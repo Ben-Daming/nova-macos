@@ -8,11 +8,16 @@ login_user=$(/usr/bin/stat -f%Su /dev/console)
 
 if [ -n "$login_user" ] && [ "$login_user" != "root" ]; then
   uid=$(/usr/bin/id -u "$login_user")
-  as_user() { /bin/launchctl asuser "$uid" /usr/bin/sudo -u "$login_user" "$@"; }
-  as_user "$BIN" --register-input-source || true
-  as_user "$BIN" --enable-input-source || true
-  as_user "$BIN" --select-input-source || true
+  # -H：用用户自己的 HOME，否则输入法缓存会写到 root 那边。
+  as_user() { /bin/launchctl asuser "$uid" /usr/bin/sudo -H -u "$login_user" "$@"; }
+  as_user "$BIN" --register-input-source || echo "register-input-source failed: $?"
+  as_user "$BIN" --enable-input-source || echo "enable-input-source failed: $?"
+  as_user "$BIN" --select-input-source || echo "select-input-source failed: $?"
   as_user /usr/bin/open "$TARGET" || true
+  # Installer.app 在这个脚本跑完以后，还会登记 bundle、通知系统更新，之后 Nova 可能从输入法菜单里消失（#29）。
+  # 在用户会话里留一个后台进程：等安装器退出后再注册、启用一次，并核对 Nova 在不在列表里。
+  # 输出全部重定向，脚本不用等它；结果写进日志目录的 nova-install.log。
+  as_user /usr/bin/nohup "$BIN" --finish-install < /dev/null > /dev/null 2>&1 &
 else
   "$BIN" --register-input-source || true
 fi

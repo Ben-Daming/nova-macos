@@ -14,7 +14,8 @@ final class SquirrelInstaller {
     case hans = "im.nova.inputmethod.NovaSquirrel.Hans"
     case hant = "im.nova.inputmethod.NovaSquirrel.Hant"
   }
-  private lazy var inputSources: [String: TISInputSource] = {
+  // 每次都重新读：注册、启用之后列表会变，缓存会让后面的核对看到旧状态。
+  private var inputSources: [String: TISInputSource] {
     var inputSources = [String: TISInputSource]()
     let sourceList = TISCreateInputSourceList(nil, true).takeRetainedValue() as! [TISInputSource]
     for inputSource in sourceList {
@@ -24,7 +25,7 @@ final class SquirrelInstaller {
       inputSources[sourceID] = inputSource
     }
     return inputSources
-  }()
+  }
 
   func enabledModes() -> [InputMode] {
     var enabledModes = Set<InputMode>()
@@ -39,12 +40,86 @@ final class SquirrelInstaller {
     return Array(enabledModes)
   }
 
-  func register() {
+  @discardableResult
+  func register() -> Bool {
     // 每次都按当前路径重新登记，不因为 ID 已经登记过就跳过：
     // 换了安装位置（比如从 ~/Library 搬到 /Library）时，系统还记着旧路径，Nova 会选不上。
     // 重复登记同一路径没有副作用。
-    TISRegisterInputSource(SquirrelApp.appDir as CFURL)
-    print("Registered input source from \(SquirrelApp.appDir)")
+    let status = TISRegisterInputSource(SquirrelApp.appDir as CFURL)
+    if status == noErr {
+      print("Registered input source from \(SquirrelApp.appDir)")
+    } else {
+      print("Register input source failed (\(status)) from \(SquirrelApp.appDir)")
+    }
+    return status == noErr
+  }
+
+  // 系统输入法列表里有没有 Nova（任一模式）。
+  func isListed() -> Bool {
+    !getInputSource(modes: InputMode.allCases).isEmpty
+  }
+
+  // 安装包装完后的收尾（postinstall 在用户会话里放到后台跑）。
+  // Installer.app 在 postinstall 之后还会登记 bundle、通知系统更新，这之后 Nova 可能从输入法列表里掉出去（#29）；
+  // 命令行的 installer 没有这两步，所以 sudo installer 装不出这个问题。
+  // 做法：等几秒补一次；安装器还开着就等它退出后再补一次。每次都核对列表里有没有 Nova，没有就重试。
+  func finishInstall() {
+    // 每一行即时追加到日志目录的 nova-install.log，「导出日志」会带上；进程中途被杀也不丢。
+    let url = SquirrelApp.logDir.appending(component: "nova-install.log")
+    try? FileManager.default.createDirectory(at: SquirrelApp.logDir, withIntermediateDirectories: true)
+    func log(_ message: String) {
+      let stamp = ISO8601DateFormatter().string(from: Date())
+      let line = "\(stamp) \(message)\n"
+      print(message)
+      if let handle = try? FileHandle(forWritingTo: url) {
+        handle.seekToEndOfFile()
+        handle.write(Data(line.utf8))
+        try? handle.close()
+      } else {
+        try? line.write(to: url, atomically: true, encoding: .utf8)
+      }
+    }
+    func attempt(select: Bool) {
+      for round in 1...4 {
+        let registered = register()
+        enable()
+        if select { self.select() }
+        Thread.sleep(forTimeInterval: 2)
+        let listed = isListed()
+        log("round \(round): register=\(registered) listed=\(listed) enabled=\(enabledModes().map { $0.rawValue })")
+        if listed && !enabledModes().isEmpty { return }
+      }
+    }
+    log("finish-install start, listed=\(isListed())")
+    Thread.sleep(forTimeInterval: 5)
+    attempt(select: true)
+    var waited = 0
+    while Self.installerRunning() && waited < 900 {
+      Thread.sleep(forTimeInterval: 1)
+      waited += 1
+    }
+    Thread.sleep(forTimeInterval: 1)
+    let listed = isListed()
+    log("installer gone after \(waited)s, listed=\(listed)")
+    // 只在 Nova 又掉了时才重新选中，免得用户已经切到别的输入法又被切回来。
+    attempt(select: !listed)
+    log("finish-install done, listed=\(isListed())")
+  }
+
+  // Installer.app 或命令行 installer 还在跑。
+  static func installerRunning() -> Bool {
+    // 按完整路径匹配：只认 -x 名字会误中别的 App 自带的同名进程（比如 Sparkle 的 Installer.xpc），一直等到超时。
+    for path in ["^/System/Library/CoreServices/Installer.app/Contents/MacOS/Installer", "^/usr/sbin/installer"] {
+      let task = Process()
+      task.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
+      task.arguments = ["-f", path]
+      task.standardOutput = FileHandle.nullDevice
+      task.standardError = FileHandle.nullDevice
+      guard (try? task.run()) != nil else { continue }
+      task.waitUntilExit()
+      if task.terminationStatus == 0 { return true }
+    }
+    return false
   }
 
   func enable(modes: [InputMode] = []) {
