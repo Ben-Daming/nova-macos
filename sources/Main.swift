@@ -110,6 +110,17 @@ struct SquirrelApp {
           rimeAPI.deployer_initialize(nil)
           _ = rimeAPI.deploy()
           return true
+        case "--export-logs":
+          // 和设置 → 高级 →「导出日志」一样；可以给一个目录，默认放桌面。
+          _ = NSApplication.shared
+          do {
+            let result = try NovaLogExport.export(to: args.count > 2 ? URL(fileURLWithPath: args[2], isDirectory: true) : nil)
+            print(result.zip.path)
+            result.files.forEach { print("  " + $0) }
+          } catch {
+            print(error.localizedDescription)
+          }
+          return true
         case "--sync":
           DistributedNotificationCenter.default().postNotificationName(.init("NovaSquirrelSyncNotification"), object: nil)
           return true
@@ -175,6 +186,7 @@ Perform actions:
   --quit                     quit all Squirrel process
   --reload                   deploy
   --sync                     sync user data
+  --export-logs [dir]        zip recent logs and diagnostics (default: Desktop)
   --build                    build all schemas in current directory
 Install Squirrel:
   --install, --register-input-source    register input source

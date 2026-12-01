@@ -284,6 +284,33 @@ scripts/package-nova.sh              # 打 .pkg；设了 NOVA_NOTARY_PROFILE 时
 - **模型**：GPT-2 模型和字表不进 git，发布在 [nova-model](https://github.com/nova-ime/nova-model/releases)。
 - **安装位置**：Nova 必须装在 `/Library/Input Methods`。装在 `~/Library/Input Methods` 的话，通知中心、锁屏这类系统界面拿到键盘焦点时会把输入法换成 ABC，而且不会换回来。
 
+## 反馈问题
+
+到 [GitHub issues](https://github.com/nova-ime/nova-macos/issues) 提。出了问题先在设置 → 高级里点「导出日志」，桌面上会多一个 `Nova-日志-<日期>.zip`，附在 issue 里。zip 可以先解压自己看一遍再发。
+
+**zip 里有什么**
+
+- `logs/`：最近 7 天的 Rime 日志（INFO、WARNING、ERROR），每个文件最多取最后 5 MB。内容是部署、方案加载、模型加载和各种报错，带时间和进程号。
+- `info.txt`：
+  - Nova 版本和安装位置；
+  - macOS 版本、芯片、内存；
+  - 显示器个数、每块屏的分辨率和缩放，深色还是浅色；
+  - 双拼方案和设置里的各项开关（所有以 `Nova` 开头的设置项）；
+  - 当前输入法，Nova 有没有启用、有没有选中；
+  - 这次抹掉了哪几类内容，各抹了多少行。
+
+**会抹掉的**（在 zip 里换成 `[已删去]` 或 `~`）
+
+- 日志里出现的词和编码：Nova 记「词没写进用户词库」时带的词，以及 librime 用户词库、词库编译相关日志行里的词条和编码。
+- 家目录路径，换成 `~`。
+- 日志文件名和日志里的机器名、用户名。
+- librime 的 installation id。
+
+**完全不导出的**
+
+- 用户词库、`nova_picked.txt`、`nova_pairs.txt`，以及用户文件夹 `~/Library/NovaSquirrel` 里的其他文件。导出时不读这个文件夹。
+- 按键和上屏的文字。发布版本来就不把这些写进日志。
+
 ## 限制
 
 - 只支持 Apple 芯片的 Mac。

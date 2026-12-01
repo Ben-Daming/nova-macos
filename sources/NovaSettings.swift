@@ -331,6 +331,12 @@ private struct HelpTab: View {
       ("符号", "o 加类别名，如 ofh、osx、ojt；也可以打 /fh、/sx。"),
       ("辅助码", "音节后面打大写字母（形码），筛同音字；也可以先按 ` 再打两个小写字母，ni`re 和 niRE 一样。默认自然码形码，可在「选项」里换成小鹤或墨奇。")
     ]),
+    ("反馈问题", [
+      ("导出日志", "设置 → 高级 →「导出日志」，桌面上会多一个「Nova-日志-日期.zip」，提 GitHub issue 时附上。"),
+      ("zip 里有什么", "最近 7 天的日志（部署、加载、报错），和一份 info.txt：Nova 和 macOS 版本、芯片、内存、显示器、深浅色、双拼方案和各项设置、输入法状态。"),
+      ("会抹掉的", "日志里出现的词和编码、家目录路径、机器名和用户名、installation id。"),
+      ("不导出的", "用户词库、nova_picked、nova_pairs 和用户文件夹里的其他文件；按键和上屏的文字本来就不进日志。发之前可以先解压看一遍。")
+    ]),
     ("颜色", [
       ("蓝", "有把握"),
       ("橙", "没把握，多在打错键时出现"),
@@ -362,6 +368,9 @@ private struct HelpTab: View {
 }
 
 private struct AdvancedTab: View {
+  @State private var exporting = false
+  @State private var exportMessage = ""
+
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
       GroupBox("自定义") {
@@ -375,8 +384,33 @@ private struct AdvancedTab: View {
           }
         }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
       }
+      GroupBox("反馈问题") {
+        VStack(alignment: .leading, spacing: 8) {
+          Text("把最近 7 天的日志和系统信息（版本、显示器、各项设置）打成一个 zip 放到桌面。日志里出现的词、家目录路径和机器名会被抹掉；用户词库和打过的字不导出。发之前可以先解压看一遍。")
+            .fixedSize(horizontal: false, vertical: true).foregroundColor(.secondary)
+          HStack {
+            Button("导出日志") { exportLogs() }.disabled(exporting)
+          }
+          if !exportMessage.isEmpty {
+            Text(exportMessage).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+          }
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(4)
+      }
       Spacer()
     }
     .padding(8)
+  }
+
+  // 日志一般只有几百 KB，直接在主线程做（要读 NSScreen），按钮按下到出结果不到一秒。
+  private func exportLogs() {
+    exporting = true
+    defer { exporting = false }
+    do {
+      let result = try NovaLogExport.export()
+      NSWorkspace.shared.activateFileViewerSelecting([result.zip])
+      exportMessage = "已导出到桌面：\(result.zip.lastPathComponent)。提 GitHub issue 时把它拖进去作附件。"
+    } catch {
+      exportMessage = error.localizedDescription
+    }
   }
 }
